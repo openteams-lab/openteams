@@ -24,6 +24,8 @@ const tauriCli = path.join(
 );
 const desktopLogoScale = 1.05;
 const windowsCornerRadius = 256;
+const macosIconInset = 96;
+const macosCornerRadius = 180;
 
 function commandExists(command) {
   const lookup = process.platform === 'win32' ? 'where' : 'which';
@@ -312,18 +314,23 @@ function extractSourceLogoImage() {
 
 function createDesktopSourceSvg(outputSvg) {
   const logo = extractSourceLogoImage();
-  const sourceToDesktopScale = 1024 / 512;
+  const canvasSize = 1024;
+  // Older macOS versions display the bundled artwork with its original edges.
+  const inset = process.platform === 'darwin' ? macosIconInset : 0;
+  const cornerRadius = process.platform === 'darwin' ? macosCornerRadius : 0;
+  const backgroundSize = canvasSize - inset * 2;
+  const sourceToDesktopScale = backgroundSize / 512;
   const width = logo.width * sourceToDesktopScale * desktopLogoScale;
   const height = logo.height * sourceToDesktopScale * desktopLogoScale;
   const originalCenterX = (logo.x + logo.width / 2) * sourceToDesktopScale;
   const originalCenterY = (logo.y + logo.height / 2) * sourceToDesktopScale;
-  const x = originalCenterX - width / 2;
-  const y = originalCenterY - height / 2;
+  const x = inset + originalCenterX - width / 2;
+  const y = inset + originalCenterY - height / 2;
 
   fs.writeFileSync(
     outputSvg,
-    `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <rect width="1024" height="1024" fill="#FFFFFF"/>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${canvasSize}" height="${canvasSize}" viewBox="0 0 ${canvasSize} ${canvasSize}">
+  <rect x="${inset}" y="${inset}" width="${backgroundSize}" height="${backgroundSize}" rx="${cornerRadius}" fill="#FFFFFF"/>
   <image x="${x}" y="${y}" width="${width}" height="${height}" href="${logo.href}"/>
 </svg>
 `
