@@ -1116,7 +1116,9 @@ fn version_command_base(executor: &CodingAgent) -> Option<String> {
         CodingAgent::KimiCode(_) => "kimi".to_string(),
         CodingAgent::QoderCli(_) => "qodercli".to_string(),
         CodingAgent::Hermes(_) => "hermes".to_string(),
-        CodingAgent::KiroCli(_) | CodingAgent::DeepseekHarness(_) => return None,
+        CodingAgent::KiroCli(_) | CodingAgent::DeepseekHarness(_) | CodingAgent::Antigravity(_) => {
+            return None;
+        }
         CodingAgent::Pi(_) => Pi::version_command(),
         #[cfg(feature = "qa-mode")]
         CodingAgent::QaMock(_) => return None,
@@ -1142,6 +1144,7 @@ fn cmd_overrides_for_executor(executor: &CodingAgent) -> Option<&CmdOverrides> {
         CodingAgent::Pi(config) => Some(&config.cmd),
         CodingAgent::Hermes(config) => Some(&config.cmd),
         CodingAgent::KiroCli(config) => Some(&config.cmd),
+        CodingAgent::Antigravity(config) => Some(&config.cmd),
         CodingAgent::DeepseekHarness(config) => Some(&config.cmd),
         #[cfg(feature = "qa-mode")]
         CodingAgent::QaMock(_) => None,
@@ -1830,6 +1833,7 @@ fn reasoning_capability_for_runner(
         | BaseCodingAgent::Pi
         | BaseCodingAgent::Hermes
         | BaseCodingAgent::KiroCli
+        | BaseCodingAgent::Antigravity
         | BaseCodingAgent::DeepseekHarness => None,
         #[cfg(feature = "qa-mode")]
         BaseCodingAgent::QaMock | BaseCodingAgent::AcpQa => None,
@@ -1933,6 +1937,7 @@ fn model_name(config: &CodingAgent) -> Option<&str> {
         CodingAgent::Pi(config) => config.model.as_deref(),
         CodingAgent::Hermes(config) => config.model.as_deref(),
         CodingAgent::KiroCli(config) => config.model.as_deref(),
+        CodingAgent::Antigravity(config) => config.model.as_deref(),
         CodingAgent::DeepseekHarness(config) => config.model.as_deref(),
         #[cfg(feature = "qa-mode")]
         CodingAgent::QaMock(_) | CodingAgent::AcpQa(_) => None,

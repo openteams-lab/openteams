@@ -711,6 +711,11 @@
         "KIRO_CLI": {}
       }
     },
+    "ANTIGRAVITY": {
+      "DEFAULT": {
+        "ANTIGRAVITY": {}
+      }
+    },
     "DEEPSEEK_HARNESS": {
       "DEFAULT": {
         "DEEPSEEK_HARNESS": {}

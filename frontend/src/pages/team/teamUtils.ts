@@ -51,6 +51,7 @@ export const normalizeRunnerType = (
   const known: BaseCodingAgent[] = [
     "CLAUDE_CODE",
     "AMP",
+    "ANTIGRAVITY",
     "GEMINI",
     "DEEPSEEK_HARNESS",
     "HERMES",
@@ -79,6 +80,7 @@ export const normalizeRunnerType = (
  * and should be shown immediately without a loading placeholder.
  */
 export const runnerSupportsAcp = (runnerType: BaseCodingAgent): boolean =>
+  runnerType === "ANTIGRAVITY" ||
   runnerType === "DEEPSEEK_HARNESS" ||
   runnerType === "HERMES" ||
   runnerType === "GEMINI" ||

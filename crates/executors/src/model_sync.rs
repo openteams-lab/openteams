@@ -152,6 +152,7 @@ fn supports_model(config: &CodingAgent) -> bool {
             | CodingAgent::Droid(_)
             | CodingAgent::KimiCode(_)
             | CodingAgent::QoderCli(_)
+            | CodingAgent::Antigravity(_)
             | CodingAgent::OpenTeamsCli(_)
             | CodingAgent::Pi(_)
             | CodingAgent::Hermes(_)
@@ -225,6 +226,11 @@ pub fn with_model(config: &CodingAgent, model: &str) -> Option<CodingAgent> {
             let mut next = base.clone();
             next.model = Some(model);
             Some(CodingAgent::Hermes(next))
+        }
+        CodingAgent::Antigravity(base) => {
+            let mut next = base.clone();
+            next.model = Some(model);
+            Some(CodingAgent::Antigravity(next))
         }
         _ => None,
     }

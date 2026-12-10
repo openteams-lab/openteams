@@ -29,6 +29,7 @@ export const agentBrandMarks: Record<BaseCodingAgent, AgentBrandMark> = {
     path: brandIconPaths.amp,
     logoClassName: "h-6 w-6",
   },
+  ANTIGRAVITY: { title: "Antigravity CLI", text: "Ag" },
   CLAUDE_CODE: { title: "Claude", path: brandIconPaths.claude },
   CODEX: { title: "OpenAI Codex", path: brandIconPaths.openai },
   COPILOT: {

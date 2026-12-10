@@ -143,8 +143,11 @@ assert.match(
 );
 assert.match(
   source,
-  /const isAcpRunner[\s\S]*?runner === "DEEPSEEK_HARNESS"[\s\S]*?runner === (?:\("HERMES" as BaseCodingAgent\)|"HERMES")[\s\S]*?runner === "GEMINI"[\s\S]*?runner === "QWEN_CODE"[\s\S]*?runner === "KIMI_CODE"[\s\S]*?runner === "QODER_CLI"[\s\S]*?runner === "PI"/u,
+  /import \{[^}]*runnerSupportsAcp[^}]*\} from "\.\/team\/teamUtils";/u,
 );
+assert.match(source, /runnerSupportsAcp\(runner\.runner_type\)/u);
+assert.match(source, /ANTIGRAVITY: antigravitySchema,/u);
+assert.match(sharedBrandSource, /ANTIGRAVITY: \{ title: "Antigravity CLI"/u);
 assert.match(
   source,
   /import qoderCliSchema from "..\/..\/..\/shared\/schemas\/qoder_cli\.json";/u,
@@ -157,11 +160,11 @@ assert.match(
 assert.match(source, /KIRO_CLI: kiroCliSchema,/u);
 assert.match(
   source,
-  /KIRO_CLI: \{[\s\S]*?title: "Kiro CLI"[\s\S]*?text: "Ki"/u,
+  /KIRO_CLI: \{ title: "Kiro CLI", logoSrc: "\/logos\/kiro-logo\.svg" \}/u,
 );
 assert.match(
   sharedBrandSource,
-  /KIRO_CLI: \{[\s\S]*?title: "Kiro CLI"[\s\S]*?text: "Ki"/u,
+  /KIRO_CLI: \{ title: "Kiro CLI", logoSrc: "\/logos\/kiro-logo\.svg" \}/u,
 );
 assert.deepEqual(Object.keys(kiroCliSchema.properties ?? {}).sort(), [
   'acp',

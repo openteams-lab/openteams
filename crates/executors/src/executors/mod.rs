@@ -31,10 +31,10 @@ use crate::{
     command::{CommandBuildError, CommandParts},
     env::{ExecutionEnv, SensitiveValueRedactor, SensitiveValueStreamRedactor},
     executors::{
-        amp::Amp, claude::ClaudeCode, codex::Codex, copilot::Copilot, cursor::CursorAgent,
-        deepseek_harness::DeepseekHarness, droid::Droid, gemini::Gemini, hermes::Hermes,
-        kimi::KimiCode, kiro::KiroCli, opencode::Opencode, openteams_cli::OpenTeamsCli, pi::Pi,
-        qoder::QoderCli, qwen::QwenCode,
+        amp::Amp, antigravity::Antigravity, claude::ClaudeCode, codex::Codex, copilot::Copilot,
+        cursor::CursorAgent, deepseek_harness::DeepseekHarness, droid::Droid, gemini::Gemini,
+        hermes::Hermes, kimi::KimiCode, kiro::KiroCli, opencode::Opencode,
+        openteams_cli::OpenTeamsCli, pi::Pi, qoder::QoderCli, qwen::QwenCode,
     },
     logs::utils::patch,
     mcp_config::{McpConfig, MemberMcpConfig},
@@ -47,6 +47,7 @@ use crate::{
 
 pub mod acp;
 pub mod amp;
+pub mod antigravity;
 pub mod claude;
 pub mod codex;
 pub mod copilot;
@@ -181,6 +182,7 @@ pub enum CodingAgent {
     Hermes,
     KiroCli,
     DeepseekHarness,
+    Antigravity,
     #[cfg(feature = "qa-mode")]
     QaMock(QaMockExecutor),
     #[cfg(feature = "qa-mode")]
@@ -294,7 +296,7 @@ impl CodingAgent {
                 BaseAgentCapability::SetupHelper,
             ],
             Self::Hermes(_) => vec![BaseAgentCapability::ContextUsage],
-            Self::KiroCli(_) | Self::DeepseekHarness(_) => vec![],
+            Self::KiroCli(_) | Self::DeepseekHarness(_) | Self::Antigravity(_) => vec![],
             #[cfg(feature = "qa-mode")]
             Self::QaMock(_) | Self::AcpQa(_) => vec![],
         }

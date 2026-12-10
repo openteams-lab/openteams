@@ -52,8 +52,10 @@ import { AgentInstallGuide } from "./agent-runtime/AgentInstallGuide";
 import {
   acpCapabilityGates,
   findAcpSelectConfigOption,
+  runnerSupportsAcp,
 } from "./team/teamUtils";
 import ampSchema from "../../../shared/schemas/amp.json";
+import antigravitySchema from "../../../shared/schemas/antigravity.json";
 import claudeCodeSchema from "../../../shared/schemas/claude_code.json";
 import codexSchema from "../../../shared/schemas/codex.json";
 import copilotSchema from "../../../shared/schemas/copilot.json";
@@ -111,6 +113,7 @@ const agentBrandMarks: Record<BaseCodingAgent, AgentBrandMark> = {
     path: brandIconPaths.amp,
     logoClassName: "h-6 w-6",
   },
+  ANTIGRAVITY: { title: "Antigravity CLI", text: "Ag" },
   CLAUDE_CODE: { title: "Claude", path: brandIconPaths.claude },
   CODEX: { title: "OpenAI Codex", path: brandIconPaths.openai },
   COPILOT: {
@@ -190,6 +193,7 @@ type AgentJsonSchema = {
 
 const agentConfigSchemas: Record<BaseCodingAgent, AgentJsonSchema> = {
   AMP: ampSchema,
+  ANTIGRAVITY: antigravitySchema,
   CLAUDE_CODE: claudeCodeSchema,
   CODEX: codexSchema,
   COPILOT: copilotSchema,
@@ -231,16 +235,6 @@ const isHiddenConfigField = (
   hiddenConfigFields.has(fieldKey) ||
   (runner === "OPEN_TEAMS_CLI" &&
     (fieldKey === "variant" || fieldKey === "agent"));
-
-const isAcpRunner = (runner: BaseCodingAgent): boolean =>
-  runner === "DEEPSEEK_HARNESS" ||
-  runner === "HERMES" ||
-  runner === "GEMINI" ||
-  runner === "QWEN_CODE" ||
-  runner === "KIMI_CODE" ||
-  runner === "QODER_CLI" ||
-  runner === "PI" ||
-  runner === "KIRO_CLI";
 
 const formatRunnerKey = (runner: BaseCodingAgent): string =>
   runner.toLowerCase().replaceAll("_", " ");
@@ -1222,7 +1216,7 @@ function AgentConfigSidebar({
   const schemaFields = Object.entries(schema.properties ?? {}).filter(
     ([fieldKey]) =>
       !isHiddenConfigField(runner.runner_type, fieldKey) &&
-      !(fieldKey === "acp" && isAcpRunner(runner.runner_type)),
+      !(fieldKey === "acp" && runnerSupportsAcp(runner.runner_type)),
   );
   const currentDiagnostics =
     diagnostics?.runner_type === runner.runner_type ? diagnostics : null;
@@ -1250,7 +1244,7 @@ function AgentConfigSidebar({
     ? t("agents.details.loading")
     : (currentDiagnostics?.resolved_command?.trim() ||
       t("agents.details.notReported"));
-  const acpModelOption = isAcpRunner(runner.runner_type)
+  const acpModelOption = runnerSupportsAcp(runner.runner_type)
     ? findAcpSelectConfigOption(
         currentDiagnostics?.acp_probe?.config_options ?? [],
         "model",
@@ -1596,7 +1590,7 @@ function AgentConfigSidebar({
               label={t("agents.details.cliVersion")}
               value={cliVersion}
             />
-            {isAcpRunner(runner.runner_type) && (
+            {runnerSupportsAcp(runner.runner_type) && (
               <DetailRow
                 label={t("agents.details.acpVersion")}
                 value={acpVersion}
@@ -1687,7 +1681,7 @@ function AgentConfigSidebar({
                   onChange={handleConfigFieldChange}
                   t={t}
                 />
-                {isAcpRunner(runner.runner_type) && (
+                {runnerSupportsAcp(runner.runner_type) && (
                   <AcpRuntimeConfigField
                     runner={runner.runner_type}
                     acpProbe={currentDiagnostics?.acp_probe ?? null}

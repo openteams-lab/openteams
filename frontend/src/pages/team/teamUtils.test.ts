@@ -116,6 +116,7 @@ assert.equal(normalizeRunnerType("Pi"), "PI");
 // --- Kiro CLI runner registration -----------------------------------------
 
 assert.equal(normalizeRunnerType("KIRO_CLI"), "KIRO_CLI");
+assert.equal(normalizeRunnerType("antigravity"), "ANTIGRAVITY");
 assert.equal(normalizeRunnerType("kiro-cli"), "KIRO_CLI");
 assert.equal(normalizeRunnerType("kiro_cli"), "KIRO_CLI");
 
@@ -159,6 +160,7 @@ const acpRunners = [
   "QWEN_CODE",
   "KIMI_CODE",
   "KIRO_CLI",
+  "ANTIGRAVITY",
   "QODER_CLI",
   "PI",
 ];

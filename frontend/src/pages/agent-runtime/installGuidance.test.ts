@@ -51,6 +51,7 @@ const makeRunner = (
 
 const guidedRunners: BaseCodingAgent[] = [
   "AMP",
+  "ANTIGRAVITY",
   "CLAUDE_CODE",
   "CODEX",
   "COPILOT",
@@ -75,6 +76,20 @@ for (const runner of guidedRunners) {
 check(
   "bundled OPEN_TEAMS_CLI has no guide entry",
   getInstallGuideEntry("OPEN_TEAMS_CLI") === null,
+);
+
+const antigravityOnMac = resolveInstallGuide(makeRunner("ANTIGRAVITY"), "macos");
+check(
+  "Antigravity offers the native installer and ACP sign-in without a Node step",
+  antigravityOnMac?.steps.map((step) => step.kind).join(",") === "install,auth" &&
+    antigravityOnMac.steps[0]?.commands[0] ===
+      "curl -fsSL https://antigravity.google/cli/install.sh | bash" &&
+    antigravityOnMac.steps[1]?.commands[0] === "agy acp --login",
+);
+check(
+  "Antigravity offers the official Windows installer",
+  resolveInstallGuide(makeRunner("ANTIGRAVITY"), "windows")?.steps[0]
+    ?.commands[0] === "irm https://antigravity.google/cli/install.ps1 | iex",
 );
 
 // --- Platform detection ------------------------------------------------

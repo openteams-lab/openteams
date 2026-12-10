@@ -30,7 +30,7 @@
  *     session ids with invalid_params (-32602), modeling a stale/missing session
  */
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import readline from "node:readline";
 
 const SESSION_ID = "hermes-offline-session";
@@ -40,10 +40,17 @@ const SECOND_MODEL_ID = "nous:hermes-flash";
 const SECOND_MODEL_NAME = "Hermes Flash";
 const AGENT_NAME = "hermes-fake-acp";
 const AGENT_VERSION = "0.0.1-fixture";
+const antigravity = basename(process.argv[1]) === "agy";
+const antigravityModels = ["gemini-fixture-default", "gemini-fixture-selected"];
+let antigravityModel = antigravityModels[0];
 
 if (process.argv.slice(2).join(" ") === "--version") {
-  process.stdout.write("Hermes Agent v0.20.0 (fixture)\n");
+  process.stdout.write(antigravity ? "1.5.27\n" : "Hermes Agent v0.20.0 (fixture)\n");
   process.exit(0);
+}
+if (antigravity && process.argv[2] !== "acp") {
+  process.stderr.write("Antigravity fixture expects the acp subcommand\n");
+  process.exit(1);
 }
 if (process.argv.slice(2).join(" ") === "acp --version") {
   process.stdout.write(`${AGENT_VERSION}\n`);
@@ -111,6 +118,22 @@ function makeLegacyModes() {
       { id: "accept_edits", name: "Accept edits" },
       { id: "dont_ask", name: "Don't ask" },
     ],
+  };
+}
+
+function sessionOptions() {
+  if (!antigravity) {
+    return { models: makeLegacyModels(MODEL_ID), modes: makeLegacyModes() };
+  }
+  return {
+    configOptions: [{
+      id: "model",
+      name: "Model",
+      category: "model",
+      type: "select",
+      currentValue: antigravityModel,
+      options: antigravityModels.map((value) => ({ value, name: value })),
+    }],
   };
 }
 
@@ -397,6 +420,10 @@ rl.on("line", (line) => {
       break;
     }
     case "session/new": {
+      if (antigravity && !existsSync(join(params.cwd, ".qa-antigravity-authenticated"))) {
+        send({ jsonrpc: "2.0", id, error: { code: -32000, message: "Authentication required" } });
+        break;
+      }
       if (sessionProbeFailMode) {
         send({
           jsonrpc: "2.0",
@@ -411,8 +438,7 @@ rl.on("line", (line) => {
       rememberSessionMcpNames(sid, params);
       respond(id, {
         sessionId: sid,
-        models: makeLegacyModels(MODEL_ID),
-        modes: makeLegacyModes(),
+        ...sessionOptions(),
       });
       break;
     }
@@ -453,9 +479,19 @@ rl.on("line", (line) => {
       rememberSessionMcpNames(sid, params);
       respond(id, {
         sessionId: sid,
-        models: makeLegacyModels(MODEL_ID),
-        modes: makeLegacyModes(),
+        ...sessionOptions(),
       });
+      break;
+    }
+    case "session/set_config_option": {
+      const { configId, value } = params;
+      if (!antigravity || configId !== "model" || !antigravityModels.includes(value)) {
+        send({ jsonrpc: "2.0", id, error: { code: -32602, message: "Unknown config value" } });
+        break;
+      }
+      antigravityModel = value;
+      logProtocol({ event: "model_selection", model: value });
+      respond(id, sessionOptions());
       break;
     }
     case "session/set_model": {

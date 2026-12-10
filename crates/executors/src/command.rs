@@ -31,6 +31,10 @@ impl CommandParts {
         Self { program, args }
     }
 
+    pub(crate) fn args_mut(&mut self) -> &mut Vec<String> {
+        &mut self.args
+    }
+
     #[cfg(test)]
     pub(crate) fn into_parts_for_test(self) -> (String, Vec<String>) {
         (self.program, self.args)

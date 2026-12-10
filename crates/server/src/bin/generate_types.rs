@@ -515,6 +515,7 @@ fn generate_types_content() -> String {
         executors::executors::pi::Pi::decl(),
         executors::executors::hermes::Hermes::decl(),
         executors::executors::kiro::KiroCli::decl(),
+        executors::executors::antigravity::Antigravity::decl(),
         executors::executors::deepseek_harness::DeepseekHarness::decl(),
         executors::executors::droid::Autonomy::decl(),
         executors::executors::droid::ReasoningEffortLevel::decl(),
@@ -651,6 +652,10 @@ fn generate_schemas() -> Result<HashMap<&'static str, String>, serde_json::Error
         (
             "kiro_cli",
             generate_json_schema::<executors::executors::kiro::KiroCli>()?,
+        ),
+        (
+            "antigravity",
+            generate_json_schema::<executors::executors::antigravity::Antigravity>()?,
         ),
         (
             "deepseek_harness",

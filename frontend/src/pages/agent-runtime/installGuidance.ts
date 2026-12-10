@@ -69,6 +69,19 @@ const DEEPSEEK_HARNESS_PNPM_VERSION = "11.7.0";
 
 const INSTALL_GUIDES: Partial<Record<BaseCodingAgent, AgentInstallGuideEntry>> =
   {
+    ANTIGRAVITY: {
+      requiresNode: false,
+      requiresNpm: false,
+      requiresNpx: false,
+      documentationUrl: "https://antigravity.google/docs/cli/acp/",
+      windowsSupport: "supported",
+      installCommands: {
+        posix: ["curl -fsSL https://antigravity.google/cli/install.sh | bash"],
+        windows: ["irm https://antigravity.google/cli/install.ps1 | iex"],
+      },
+      authCommands: ["agy acp --login"],
+      authEnvVars: ["GEMINI_API_KEY"],
+    },
     CLAUDE_CODE: {
       requiresNode: true,
       requiresNpm: true,

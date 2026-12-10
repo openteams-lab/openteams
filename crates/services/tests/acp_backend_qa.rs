@@ -32,7 +32,9 @@ use db::{
         },
     },
 };
+use executors::executors::{BaseCodingAgent, acp::AcpAccessMode};
 use services::services::{
+    agent_runtime::{AgentRuntimeAuthState, runtime_diagnostics},
     approvals::executor_approvals::{ExecutorApprovalBridge, ExecutorApprovalEvent},
     chat,
     chat_runner::{ChatRunner, ChatStreamEvent},
@@ -49,34 +51,55 @@ use tempfile::TempDir;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-struct HermesFixturePaths {
+struct AcpFixturePaths {
     prompts: PathBuf,
     permission_log: PathBuf,
     protocol_log: PathBuf,
 }
 
 #[derive(Clone)]
-struct HermesMember {
+struct AcpMember {
     agent: ChatAgent,
     session_agent: ChatSessionAgent,
     allowed_mcp: &'static str,
 }
 
 #[derive(Debug, serde::Deserialize)]
-struct HermesProtocolEvent {
+struct AcpProtocolEvent {
     event: String,
     method: Option<String>,
     session_id: Option<String>,
     prompt_tag: Option<String>,
     mcp_servers: Option<Vec<String>>,
+    argv: Option<Vec<String>>,
+    model: Option<String>,
 }
 
+const ANTIGRAVITY_TEST_MODEL: &str = "gemini-fixture-selected";
+
 fn main() {
+    const RUNNER_ENV: &str = "OPENTEAMS_ACP_BACKEND_QA_RUNNER";
+    let Ok(runner) = std::env::var(RUNNER_ENV) else {
+        let test_executable = std::env::current_exe().expect("locate ACP QA executable");
+        for runner in ["HERMES", "ANTIGRAVITY"] {
+            let status = Command::new(&test_executable)
+                .env(RUNNER_ENV, runner)
+                .status()
+                .expect("run ACP QA case");
+            assert!(status.success(), "{runner} ACP backend QA failed: {status}");
+        }
+        return;
+    };
+    let binary = match runner.as_str() {
+        "HERMES" => "hermes",
+        "ANTIGRAVITY" => "agy",
+        _ => panic!("unknown ACP QA runner: {runner}"),
+    };
     let fixture = TempDir::new().expect("create ACP backend QA fixture");
     let workspace = fixture.path().join("workspace");
     std::fs::create_dir_all(&workspace).expect("create QA workspace");
     init_git_repo(&workspace);
-    let hermes = install_hermes_fixture(fixture.path());
+    let paths = install_acp_fixture(fixture.path(), binary);
     let home = fixture.path().join("home");
     fs::create_dir_all(home.join(".hermes")).expect("create Hermes home");
     fs::write(
@@ -85,9 +108,8 @@ fn main() {
     )
     .expect("write Hermes MCP configuration");
 
-    // The custom test harness is single-threaded and sets fixture-only process
-    // configuration before starting Tokio or any worker process. The fake
-    // `hermes` is first on PATH, so this test cannot resolve a real CLI.
+    // Set up private runtime state and the fixture executable before spawning
+    // any runtime threads. Each runner executes in its own process.
     let inherited_path = std::env::var_os("PATH").unwrap_or_default();
     unsafe {
         std::env::set_var(
@@ -99,46 +121,108 @@ fn main() {
             ),
         );
         std::env::set_var("HOME", home);
-        std::env::set_var("OPENTEAMS_FAKE_HERMES_PROMPTS", &hermes.prompts);
+        std::env::set_var("OPENTEAMS_ASSET_DIR", fixture.path().join("assets"));
+        std::env::set_var("OPENTEAMS_FAKE_HERMES_PROMPTS", &paths.prompts);
         std::env::set_var(
             "OPENTEAMS_FAKE_HERMES_PERMISSION_LOG",
-            &hermes.permission_log,
+            &paths.permission_log,
         );
-        std::env::set_var("OPENTEAMS_FAKE_HERMES_PROTOCOL_LOG", &hermes.protocol_log);
+        std::env::set_var("OPENTEAMS_FAKE_HERMES_PROTOCOL_LOG", &paths.protocol_log);
     }
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("build ACP backend QA runtime");
-    if let Err(error) = runtime.block_on(run_acceptance(fixture.path(), &workspace, &hermes)) {
+    if let Err(error) =
+        runtime.block_on(run_acceptance(fixture.path(), &workspace, &paths, &runner))
+    {
         eprintln!("ACP backend QA acceptance failed: {error:#}");
         std::process::exit(1);
     }
-    println!("ACP backend QA acceptance passed");
+    println!("{runner} ACP backend QA acceptance passed");
 }
 
-fn install_hermes_fixture(root: &Path) -> HermesFixturePaths {
+fn install_acp_fixture(root: &Path, binary: &str) -> AcpFixturePaths {
     let bin = root.join("bin");
-    fs::create_dir_all(&bin).expect("create Hermes fixture bin");
+    fs::create_dir_all(&bin).expect("create ACP fixture bin");
     let source = include_str!("../../executors/tests/fixtures/hermes_acp/fake_hermes_acp.mjs");
-    let executable = bin.join("hermes");
-    fs::write(&executable, source).expect("write fake Hermes executable");
+    let executable = bin.join(binary);
+    fs::write(&executable, source).expect("write ACP fixture executable");
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))
-        .expect("make fake Hermes executable");
-    HermesFixturePaths {
-        prompts: root.join("hermes-prompts.txt"),
-        permission_log: root.join("hermes-permissions.jsonl"),
-        protocol_log: root.join("hermes-protocol.jsonl"),
+        .expect("set ACP fixture permissions");
+    AcpFixturePaths {
+        prompts: root.join("prompts.txt"),
+        permission_log: root.join("permissions.jsonl"),
+        protocol_log: root.join("protocol.jsonl"),
     }
 }
 
-async fn run_acceptance(root: &Path, workspace: &Path, hermes: &HermesFixturePaths) -> Result<()> {
+async fn run_acceptance(
+    root: &Path,
+    workspace: &Path,
+    fixture: &AcpFixturePaths,
+    runner: &str,
+) -> Result<()> {
     let db = setup_database(root).await?;
-    let (session, alpha, beta) = setup_chat_members(&db, workspace).await?;
+    let (session, alpha, beta) = setup_chat_members(&db, workspace, runner).await?;
+    if runner == "ANTIGRAVITY" {
+        verify_antigravity_diagnostics(workspace).await?;
+    }
 
-    verify_free_chat(&db, &session, &alpha, &beta, hermes).await?;
-    verify_workflow(&db, &session, &alpha, &beta, hermes).await?;
+    verify_free_chat(&db, &session, &alpha, &beta, fixture).await?;
+    verify_workflow(&db, &session, &alpha, &beta, fixture).await?;
+    if runner == "ANTIGRAVITY" {
+        let events = read_protocol_events(fixture)?;
+        ensure!(
+            events.iter().any(|event| event
+                .argv
+                .as_deref()
+                .is_some_and(|args| args == ["acp", "--sandbox"])),
+            "Antigravity workspace-only member did not start the terminal sandbox"
+        );
+        ensure!(
+            events.iter().any(|event| event.event == "model_selection"
+                && event.model.as_deref() == Some(ANTIGRAVITY_TEST_MODEL)),
+            "Antigravity did not apply the selected member model"
+        );
+    }
+    Ok(())
+}
+
+async fn verify_antigravity_diagnostics(workspace: &Path) -> Result<()> {
+    let runner = BaseCodingAgent::Antigravity;
+    let unsigned = runtime_diagnostics(runner, workspace, None).await?;
+    ensure!(
+        unsigned.installed
+            && unsigned.auth_state == AgentRuntimeAuthState::Unauthenticated
+            && unsigned.acp_probe_error.is_none(),
+        "Antigravity did not report the unsigned CLI as installed and awaiting sign-in"
+    );
+
+    fs::write(workspace.join(".qa-antigravity-authenticated"), "")?;
+    // Use a separate probe directory so the unsigned probe's cache entry is
+    // still valid for its original request key.
+    let signed_dir = workspace.join("signed-probe");
+    fs::create_dir(&signed_dir)?;
+    fs::write(signed_dir.join(".qa-antigravity-authenticated"), "")?;
+    let signed = runtime_diagnostics(runner, &signed_dir, None).await?;
+    ensure!(
+        signed.auth_state == AgentRuntimeAuthState::Authenticated
+            && signed.version.as_deref() == Some("1.5.27")
+            && signed
+                .resolved_command
+                .as_deref()
+                .is_some_and(|command| command.ends_with("agy acp"))
+            && signed
+                .discovered_models
+                .iter()
+                .any(|model| model == ANTIGRAVITY_TEST_MODEL)
+            && signed
+                .acp_probe
+                .is_some_and(|probe| probe.supports_session_resume),
+        "Antigravity diagnostics did not discover the CLI, model or ACP resume capability"
+    );
     Ok(())
 }
 
@@ -163,7 +247,9 @@ async fn setup_database(root: &Path) -> Result<DBService> {
 async fn setup_chat_members(
     db: &DBService,
     workspace: &Path,
-) -> Result<(ChatSession, HermesMember, HermesMember)> {
+    runner: &str,
+) -> Result<(ChatSession, AcpMember, AcpMember)> {
+    let uses_member_mcp = runner == "HERMES";
     let session = ChatSession::create(
         &db.pool,
         &CreateChatSession {
@@ -178,16 +264,18 @@ async fn setup_chat_members(
     let alpha_agent = ChatAgent::create(
         &db.pool,
         &CreateChatAgent {
-            name: "HermesAlpha".to_string(),
-            runner_type: "HERMES".to_string(),
+            name: "Alpha".to_string(),
+            runner_type: runner.to_string(),
             system_prompt: Some("Use the generic ACP contract.".to_string()),
-            tools_enabled: Some(serde_json::json!({
-                "mcpServers": {
-                    "alpha": true,
-                    "beta": false
-                }
-            })),
-            model_name: None,
+            tools_enabled: uses_member_mcp.then(|| {
+                serde_json::json!({
+                    "mcpServers": {
+                        "alpha": true,
+                        "beta": false
+                    }
+                })
+            }),
+            model_name: (!uses_member_mcp).then(|| ANTIGRAVITY_TEST_MODEL.to_owned()),
             owner_project_id: None,
         },
         Uuid::new_v4(),
@@ -198,6 +286,7 @@ async fn setup_chat_members(
         &session,
         &alpha_agent,
         workspace,
+        uses_member_mcp.then_some("alpha"),
         executors::executors::acp::AcpApprovalMode::AutoAllow,
         Uuid::new_v4(),
     )
@@ -205,15 +294,17 @@ async fn setup_chat_members(
     let beta_agent = ChatAgent::create(
         &db.pool,
         &CreateChatAgent {
-            name: "HermesBeta".to_string(),
-            runner_type: "HERMES".to_string(),
+            name: "Beta".to_string(),
+            runner_type: runner.to_string(),
             system_prompt: Some("Use the generic ACP contract.".to_string()),
-            tools_enabled: Some(serde_json::json!({
-                "mcpServers": {
-                    "alpha": false,
-                    "beta": true
-                }
-            })),
+            tools_enabled: uses_member_mcp.then(|| {
+                serde_json::json!({
+                    "mcpServers": {
+                        "alpha": false,
+                        "beta": true
+                    }
+                })
+            }),
             model_name: None,
             owner_project_id: None,
         },
@@ -225,6 +316,7 @@ async fn setup_chat_members(
         &session,
         &beta_agent,
         workspace,
+        uses_member_mcp.then_some("beta"),
         executors::executors::acp::AcpApprovalMode::AutoAllow,
         Uuid::new_v4(),
     )
@@ -242,15 +334,15 @@ async fn setup_chat_members(
         .context("reload QA session")?;
     Ok((
         session,
-        HermesMember {
+        AcpMember {
             agent: alpha_agent,
             session_agent: alpha_session_agent,
-            allowed_mcp: "alpha",
+            allowed_mcp: if uses_member_mcp { "alpha" } else { "" },
         },
-        HermesMember {
+        AcpMember {
             agent: beta_agent,
             session_agent: beta_session_agent,
-            allowed_mcp: "beta",
+            allowed_mcp: if uses_member_mcp { "beta" } else { "" },
         },
     ))
 }
@@ -260,9 +352,18 @@ async fn create_chat_session_agent(
     session: &ChatSession,
     agent: &ChatAgent,
     workspace: &Path,
+    mcp_name: Option<&str>,
     approval_mode: executors::executors::acp::AcpApprovalMode,
     id: Uuid,
 ) -> Result<ChatSessionAgent> {
+    let mcp = match mcp_name {
+        Some(name) => serde_json::from_value(serde_json::json!({
+            "mcpServers": {
+                (name): { "type": "stdio", "command": "true" }
+            }
+        }))?,
+        None => Default::default(),
+    };
     Ok(ChatSessionAgent::create(
         pool,
         &CreateChatSessionAgent {
@@ -273,8 +374,12 @@ async fn create_chat_session_agent(
             allowed_skill_ids: Vec::new(),
             project_member_id: None,
             execution_config: MemberExecutionConfig {
+                mcp: Some(mcp),
+                model_name: agent.model_name.clone(),
                 acp: Some(executors::executors::acp::AcpExecutionOptions {
                     approval_mode: Some(approval_mode),
+                    access_mode: (agent.runner_type == "ANTIGRAVITY")
+                        .then_some(AcpAccessMode::WorkspaceOnly),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -287,23 +392,19 @@ async fn create_chat_session_agent(
 
 async fn configure_approval_mode(
     db: &DBService,
-    member: &HermesMember,
+    member: &AcpMember,
     approval_mode: executors::executors::acp::AcpApprovalMode,
-) -> Result<HermesMember> {
+) -> Result<AcpMember> {
+    let mut config = member.session_agent.execution_config.0.clone();
+    config.acp.get_or_insert_default().approval_mode = Some(approval_mode);
     let session_agent = ChatSessionAgent::update_execution_config_for_next_run(
         &db.pool,
         member.session_agent.id,
         None,
-        MemberExecutionConfig {
-            acp: Some(executors::executors::acp::AcpExecutionOptions {
-                approval_mode: Some(approval_mode),
-                ..Default::default()
-            }),
-            ..Default::default()
-        },
+        config,
     )
     .await?;
-    Ok(HermesMember {
+    Ok(AcpMember {
         agent: member.agent.clone(),
         session_agent,
         allowed_mcp: member.allowed_mcp,
@@ -313,9 +414,9 @@ async fn configure_approval_mode(
 async fn verify_free_chat(
     db: &DBService,
     session: &ChatSession,
-    alpha: &HermesMember,
-    beta: &HermesMember,
-    hermes: &HermesFixturePaths,
+    alpha: &AcpMember,
+    beta: &AcpMember,
+    fixture: &AcpFixturePaths,
 ) -> Result<()> {
     let runner = ChatRunner::new(db.clone());
     let allow = configure_approval_mode(
@@ -357,10 +458,10 @@ async fn verify_free_chat(
         after_follow_up.agent_session_id.as_deref() == Some(persisted_session_id.as_str()),
         "Free Chat follow-up changed the persisted ACP session ID"
     );
-    assert_session_resume_for_tag(hermes, "free-followup", &persisted_session_id)?;
-    assert_mcp_policy_for_tag(hermes, "free-allow", allow.allowed_mcp)?;
-    assert_mcp_policy_for_tag(hermes, "free-followup", allow.allowed_mcp)?;
-    assert_permission_log_case(hermes, "free-allow", &persisted_session_id, "allowed")?;
+    assert_session_resume_for_tag(fixture, "free-followup", &persisted_session_id)?;
+    assert_mcp_policy_for_tag(fixture, "free-allow", allow.allowed_mcp)?;
+    assert_mcp_policy_for_tag(fixture, "free-followup", allow.allowed_mcp)?;
+    assert_permission_log_case(fixture, "free-allow", &persisted_session_id, "allowed")?;
 
     let reject = configure_approval_mode(
         db,
@@ -379,7 +480,7 @@ async fn verify_free_chat(
         false,
     )
     .await?;
-    assert_permission_log_case(hermes, "free-reject", &reject_session_id, "rejected")?;
+    assert_permission_log_case(fixture, "free-reject", &reject_session_id, "rejected")?;
 
     let ask = configure_approval_mode(db, &reject, executors::executors::acp::AcpApprovalMode::Ask)
         .await?;
@@ -403,7 +504,7 @@ async fn verify_free_chat(
         "allow-once",
     )
     .await?;
-    assert_permission_log_case(hermes, "free-ask", &ask_session_id, "allowed")?;
+    assert_permission_log_case(fixture, "free-ask", &ask_session_id, "allowed")?;
 
     let beta = configure_approval_mode(
         db,
@@ -422,10 +523,10 @@ async fn verify_free_chat(
         true,
     )
     .await?;
-    assert_mcp_policy_for_tag(hermes, "free-mcp-beta", beta.allowed_mcp)?;
+    assert_mcp_policy_for_tag(fixture, "free-mcp-beta", beta.allowed_mcp)?;
     ensure!(
-        beta.allowed_mcp != allow.allowed_mcp,
-        "Free Chat QA members must use distinct MCP allowlists"
+        allow.allowed_mcp.is_empty() || beta.allowed_mcp != allow.allowed_mcp,
+        "Free Chat QA members with MCP must use distinct allowlists"
     );
     ensure!(
         !beta_session_id.is_empty(),
@@ -470,16 +571,16 @@ async fn verify_free_chat(
         }),
         "Free Chat cancellation produced a post-cancel assistant output"
     );
-    assert_session_cancel(hermes, &cancel_session_id)?;
+    assert_session_cancel(fixture, &cancel_session_id)?;
     Ok(())
 }
 
 async fn verify_workflow(
     db: &DBService,
     session: &ChatSession,
-    alpha: &HermesMember,
-    beta: &HermesMember,
-    hermes: &HermesFixturePaths,
+    alpha: &AcpMember,
+    beta: &AcpMember,
+    fixture: &AcpFixturePaths,
 ) -> Result<()> {
     let runner = ChatRunner::new(db.clone());
     let allow = configure_approval_mode(
@@ -506,7 +607,13 @@ async fn verify_workflow(
         "Workflow run record was not created"
     );
     let first_run_id = first.run_id.context("Workflow initial run ID missing")?;
-    assert_workflow_output(&first.output, "workflow-allow", "alpha", "allowed", true)?;
+    assert_workflow_output(
+        &first.output,
+        "workflow-allow",
+        allow.allowed_mcp,
+        "allowed",
+        true,
+    )?;
     assert_workflow_usage(&first)?;
     let persisted = WorkflowAgentSession::find_by_id(&db.pool, workflow_session.id)
         .await?
@@ -530,7 +637,7 @@ async fn verify_workflow(
     assert_workflow_output(
         &follow_up.output,
         "workflow-followup",
-        "alpha",
+        allow.allowed_mcp,
         "allowed",
         true,
     )?;
@@ -545,10 +652,10 @@ async fn verify_workflow(
         after_follow_up.agent_session_id.as_deref() == Some(workflow_acp_session.as_str()),
         "Workflow retry/resume changed the ACP session ID"
     );
-    assert_session_resume_for_tag(hermes, "workflow-followup", &workflow_acp_session)?;
-    assert_mcp_policy_for_tag(hermes, "workflow-allow", allow.allowed_mcp)?;
-    assert_mcp_policy_for_tag(hermes, "workflow-followup", allow.allowed_mcp)?;
-    assert_permission_log_case(hermes, "workflow-allow", &workflow_acp_session, "allowed")?;
+    assert_session_resume_for_tag(fixture, "workflow-followup", &workflow_acp_session)?;
+    assert_mcp_policy_for_tag(fixture, "workflow-allow", allow.allowed_mcp)?;
+    assert_mcp_policy_for_tag(fixture, "workflow-followup", allow.allowed_mcp)?;
+    assert_permission_log_case(fixture, "workflow-allow", &workflow_acp_session, "allowed")?;
     assert_workflow_transcript(
         db,
         &workflow_session,
@@ -581,7 +688,7 @@ async fn verify_workflow(
     assert_workflow_output(
         &rejected.output,
         "workflow-reject",
-        "alpha",
+        reject.allowed_mcp,
         "rejected",
         false,
     )?;
@@ -591,7 +698,7 @@ async fn verify_workflow(
         .await?
         .and_then(|item| item.agent_session_id)
         .context("Workflow reject did not persist ACP session ID")?;
-    assert_permission_log_case(hermes, "workflow-reject", &reject_id, "rejected")?;
+    assert_permission_log_case(fixture, "workflow-reject", &reject_id, "rejected")?;
     assert_workflow_transcript(
         db,
         &reject_session,
@@ -633,13 +740,19 @@ async fn verify_workflow(
         "allow-once",
     )
     .await?;
-    assert_workflow_output(&asked.output, "workflow-ask", "alpha", "allowed", true)?;
+    assert_workflow_output(
+        &asked.output,
+        "workflow-ask",
+        ask.allowed_mcp,
+        "allowed",
+        true,
+    )?;
     assert_workflow_usage(&asked)?;
     let ask_id = WorkflowAgentSession::find_by_id(&db.pool, ask_session.id)
         .await?
         .and_then(|item| item.agent_session_id)
         .context("Workflow Ask did not persist ACP session ID")?;
-    assert_permission_log_case(hermes, "workflow-ask", &ask_id, "allowed")?;
+    assert_permission_log_case(fixture, "workflow-ask", &ask_id, "allowed")?;
     assert_workflow_transcript(
         db,
         &ask_session,
@@ -672,7 +785,7 @@ async fn verify_workflow(
     assert_workflow_output(
         &beta_result.output,
         "workflow-mcp-beta",
-        "beta",
+        beta.allowed_mcp,
         "allowed",
         true,
     )?;
@@ -680,7 +793,7 @@ async fn verify_workflow(
         !beta_result.output.contains("mcp=alpha"),
         "Workflow beta member received alpha MCP policy"
     );
-    assert_mcp_policy_for_tag(hermes, "workflow-mcp-beta", beta.allowed_mcp)?;
+    assert_mcp_policy_for_tag(fixture, "workflow-mcp-beta", beta.allowed_mcp)?;
 
     let interrupt_db = db.clone();
     let interrupt_runner = runner.clone();
@@ -704,12 +817,26 @@ async fn verify_workflow(
         )
         .await
     });
-    sleep(Duration::from_millis(500)).await;
-    let cancel_session_id =
-        WorkflowAgentSession::find_by_id(&db.pool, interrupt_workflow_session.id)
-            .await?
-            .and_then(|item| item.agent_session_id)
-            .context("Workflow cancellation did not persist ACP session ID")?;
+    let cancel_session_id = timeout(Duration::from_secs(10), async {
+        loop {
+            let prompt_session_id = read_protocol_events(fixture)?
+                .into_iter()
+                .find(|event| event.prompt_tag.as_deref() == Some("workflow-cancel"))
+                .and_then(|event| event.session_id);
+            let persisted =
+                WorkflowAgentSession::find_by_id(&db.pool, interrupt_workflow_session.id)
+                    .await?
+                    .and_then(|item| item.agent_session_id);
+            if let Some(session_id) = prompt_session_id
+                && persisted.as_ref() == Some(&session_id)
+            {
+                return Ok::<_, anyhow::Error>(session_id);
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .context("Workflow cancellation did not reach the persisted ACP session")??;
     cancel_running_step(interrupt_step.id, 0);
     let interrupted = timeout(Duration::from_secs(10), interrupt_task)
         .await
@@ -722,7 +849,12 @@ async fn verify_workflow(
         .await?
         .context("Workflow cancellation run record missing")?;
     assert_cancelled_run(&cancel_run)?;
-    let cancel_run_id = cancel_run.id.to_string();
+    let cancel_summary: ChatRunRetentionSummary = serde_json::from_str(
+        cancel_run
+            .retention_summary_json
+            .as_deref()
+            .context("workflow cancellation summary missing")?,
+    )?;
     let cancel_transcripts = WorkflowTranscript::find_by_step(&db.pool, interrupt_step.id).await?;
     ensure!(
         !cancel_transcripts
@@ -731,22 +863,14 @@ async fn verify_workflow(
         "Workflow cancellation persisted a post-cancel assistant output"
     );
     ensure!(
-        cancel_transcripts.iter().any(|entry| {
-            entry.entry_type == "error"
-                && entry
-                    .meta_json
-                    .as_deref()
-                    .and_then(|meta| serde_json::from_str::<serde_json::Value>(meta).ok())
-                    .is_some_and(|meta| {
-                        meta.get("outcome").and_then(serde_json::Value::as_str)
-                            == Some("interrupted")
-                            && meta.get("run_id").and_then(serde_json::Value::as_str)
-                                == Some(cancel_run_id.as_str())
-                    })
-        }),
-        "Workflow cancellation did not persist its interrupted terminal event in the step transcript"
+        cancel_summary.workflow_step_id == Some(interrupt_step.id)
+            && cancel_summary.workflow_agent_session_id == Some(interrupt_workflow_session.id)
+            && cancel_summary.finished_at.is_some()
+            && cancel_summary.error_summary.is_some()
+            && cancel_summary.assistant_excerpt.is_none(),
+        "Workflow cancellation did not persist its interruption on the step's run record"
     );
-    assert_session_cancel(hermes, &cancel_session_id)?;
+    assert_session_cancel(fixture, &cancel_session_id)?;
     Ok(())
 }
 
@@ -755,7 +879,7 @@ async fn run_free_chat_prompt(
     db: &DBService,
     session: &ChatSession,
     runner: &ChatRunner,
-    member: &HermesMember,
+    member: &AcpMember,
     tag: &str,
     requires_approval: bool,
     expected_permission: &str,
@@ -884,13 +1008,13 @@ async fn assert_approval_request(
     Ok(())
 }
 
-fn read_protocol_events(hermes: &HermesFixturePaths) -> Result<Vec<HermesProtocolEvent>> {
-    let log = fs::read_to_string(&hermes.protocol_log).context("Hermes protocol log missing")?;
+fn read_protocol_events(fixture: &AcpFixturePaths) -> Result<Vec<AcpProtocolEvent>> {
+    let log = fs::read_to_string(&fixture.protocol_log).context("Hermes protocol log missing")?;
     let events = log
         .lines()
         .filter(|line| !line.trim().is_empty())
         .map(|line| {
-            serde_json::from_str::<HermesProtocolEvent>(line)
+            serde_json::from_str::<AcpProtocolEvent>(line)
                 .with_context(|| format!("invalid structured Hermes protocol event: {line}"))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -902,11 +1026,11 @@ fn read_protocol_events(hermes: &HermesFixturePaths) -> Result<Vec<HermesProtoco
 }
 
 fn assert_session_resume_for_tag(
-    hermes: &HermesFixturePaths,
+    fixture: &AcpFixturePaths,
     prompt_tag: &str,
     expected_session_id: &str,
 ) -> Result<()> {
-    let events = read_protocol_events(hermes)?;
+    let events = read_protocol_events(fixture)?;
     let prompt_index = events
         .iter()
         .position(|event| {
@@ -939,11 +1063,11 @@ fn assert_session_resume_for_tag(
 }
 
 fn assert_mcp_policy_for_tag(
-    hermes: &HermesFixturePaths,
+    fixture: &AcpFixturePaths,
     prompt_tag: &str,
     expected_server: &str,
 ) -> Result<()> {
-    let events = read_protocol_events(hermes)?;
+    let events = read_protocol_events(fixture)?;
     let prompt_index = events
         .iter()
         .position(|event| {
@@ -963,7 +1087,9 @@ fn assert_mcp_policy_for_tag(
         .with_context(|| format!("no session bootstrap event before {prompt_tag}"))?;
     let servers = event.mcp_servers.as_deref().unwrap_or_default();
     ensure!(
-        servers.len() == 1 && servers[0] == expected_server,
+        servers.iter().map(String::as_str).eq([expected_server]
+            .into_iter()
+            .filter(|name| !name.is_empty())),
         "MCP policy for {prompt_tag} was {:?}, expected only {expected_server}; events: {:?}",
         event.mcp_servers,
         events
@@ -972,7 +1098,7 @@ fn assert_mcp_policy_for_tag(
 }
 
 #[derive(Debug, serde::Deserialize)]
-struct HermesPermissionEvent {
+struct AcpPermissionEvent {
     #[serde(rename = "sessionId")]
     session_id: String,
     #[serde(rename = "promptTag")]
@@ -981,17 +1107,17 @@ struct HermesPermissionEvent {
 }
 
 fn assert_permission_log_case(
-    hermes: &HermesFixturePaths,
+    fixture: &AcpFixturePaths,
     prompt_tag: &str,
     expected_session_id: &str,
     expected_decision: &str,
 ) -> Result<()> {
-    let log = fs::read_to_string(&hermes.permission_log)
+    let log = fs::read_to_string(&fixture.permission_log)
         .context("Hermes permission log missing for cross-layer case")?;
     let event = log
         .lines()
         .filter(|line| !line.trim().is_empty())
-        .map(serde_json::from_str::<HermesPermissionEvent>)
+        .map(serde_json::from_str::<AcpPermissionEvent>)
         .collect::<std::result::Result<Vec<_>, _>>()?
         .into_iter()
         .find(|event| event.prompt_tag == prompt_tag && event.session_id == expected_session_id)
@@ -1004,8 +1130,8 @@ fn assert_permission_log_case(
     Ok(())
 }
 
-fn assert_session_cancel(hermes: &HermesFixturePaths, expected_session_id: &str) -> Result<()> {
-    let events = read_protocol_events(hermes)?;
+fn assert_session_cancel(fixture: &AcpFixturePaths, expected_session_id: &str) -> Result<()> {
+    let events = read_protocol_events(fixture)?;
     ensure!(
         events.iter().any(|event| {
             event.method.as_deref() == Some("session/cancel")
@@ -1107,29 +1233,6 @@ async fn assert_workflow_transcript(
         }),
         "workflow transcript contains an entry from another step or run"
     );
-    let assistant = transcripts.iter().find(|entry| {
-        entry.sender_type == "agent"
-            && entry.entry_type == "message"
-            && tags
-                .iter()
-                .any(|tag| entry.content.contains(&format!("tag={tag}")))
-            && entry
-                .content
-                .contains(&format!("permission={expected_permission}"))
-    });
-    ensure!(
-        assistant.is_some(),
-        "workflow transcript did not persist this Hermes assistant output and permission result: {:?}",
-        transcripts
-            .iter()
-            .map(|entry| (
-                &entry.sender_type,
-                &entry.entry_type,
-                &entry.content,
-                &entry.meta_json
-            ))
-            .collect::<Vec<_>>()
-    );
     ensure!(
         transcripts
             .iter()
@@ -1145,26 +1248,30 @@ async fn assert_workflow_transcript(
         }),
         "workflow transcript did not retain the runtime stream association"
     );
-    let terminal_entries = transcripts
-        .iter()
-        .filter_map(|entry| {
-            let meta = entry.meta_json.as_deref()?;
-            let value = serde_json::from_str::<serde_json::Value>(meta).ok()?;
-            (value.get("source").and_then(serde_json::Value::as_str)
-                == Some("workflow_runtime_terminal"))
-            .then_some(value)
-        })
-        .collect::<Vec<_>>();
-    for run_id in expected_run_ids {
+    // The runtime persists terminal output and usage on the run record.
+    // Workflow transcripts capture the live tool and reasoning activity.
+    ensure!(
+        tags.len() == expected_run_ids.len(),
+        "each run must have a QA tag"
+    );
+    for (tag, run_id) in tags.iter().zip(expected_run_ids) {
+        let run = ChatRun::find_by_id(&db.pool, *run_id)
+            .await?
+            .with_context(|| format!("workflow run {run_id} was not persisted"))?;
+        assert_run_usage(&run, 36)?;
+        let summary: ChatRunRetentionSummary = serde_json::from_str(
+            run.retention_summary_json
+                .as_deref()
+                .context("workflow run summary missing")?,
+        )?;
         ensure!(
-            terminal_entries.iter().any(|meta| {
-                meta.get("run_id")
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(|value| Uuid::parse_str(value).ok())
-                    == Some(*run_id)
-                    && meta.get("token_usage").is_some()
-            }),
-            "workflow transcript did not persist terminal usage for run {run_id}"
+            summary.workflow_step_id == Some(step.id)
+                && summary.workflow_agent_session_id == Some(workflow_session.id)
+                && summary.assistant_excerpt.as_deref().is_some_and(|output| {
+                    output.contains(&format!("tag={tag}"))
+                        && output.contains(&format!("permission={expected_permission}"))
+                }),
+            "workflow run {run_id} did not persist the tagged assistant reply and permission result"
         );
     }
     Ok(())
