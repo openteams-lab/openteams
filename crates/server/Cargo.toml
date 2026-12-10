@@ -1,6 +1,6 @@
 [package]
 name = "server"
-version = "1.0.30"
+version = "1.0.31"
 edition = "2024"
 default-run = "server"
 

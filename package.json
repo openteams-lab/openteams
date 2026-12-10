@@ -1,6 +1,6 @@
 {
   "name": "openteams",
-  "version": "1.0.30",
+  "version": "1.0.31",
   "private": true,
   "bin": {
     "openteams": "npx/openteams-npx/bin/cli.js"
