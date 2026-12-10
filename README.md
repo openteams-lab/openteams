@@ -8,7 +8,7 @@
   <h5>Plan, Build, and Ship — with a team of AI agents instead of one</h5>
 
   <p>
-    openteams is an open-source, local-first AI desktop app that helps indie developers plan, build, and ship software faster with an AI team they can control, supporting 16 coding agents including Claude Code, Codex, Gemini CLI, and the bundled openteams-cli.
+    openteams is an open-source, local-first AI desktop app that helps indie developers plan, build, and ship software faster with an AI team they can control, supporting 17 coding agents including Claude Code, Codex, Gemini CLI, and the bundled openteams-cli.
   </p>
 
   <p>
@@ -129,6 +129,7 @@ You can also connect any of these supported coding agents:
 | Hermes | `pip install hermes-agent` |
 | Kiro CLI | `curl -fsSL https://cli.kiro.dev/install \| bash` |
 | DeepSeek Harness (ACP preview) | Build the [official source checkout](https://github.com/deepseek-ai/deepseek-harness) using the in-app pinned setup commands; OpenTeams launches its ACP server directly with Node (no `npx`) |
+| [Antigravity CLI (ACP)](https://antigravity.google/docs/cli/acp/) | On macOS and Linux, run `curl -fsSL https://antigravity.google/cli/install.sh \| bash`<br>On Windows, run `irm https://antigravity.google/cli/install.ps1 \| iex` in PowerShell<br>Sign in with `agy acp --login` |
 | OpenTeams CLI | Bundled with openteams |
 
 

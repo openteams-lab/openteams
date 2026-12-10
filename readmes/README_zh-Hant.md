@@ -8,7 +8,7 @@
   <h5>規劃、建置、交付——不再只靠一個 AI，而是與你的 AI 團隊並肩完成</h5>
 
   <p>
-    openteams 是一款開源、以本機為優先的 AI 桌面應用程式，協助獨立開發者透過一支可控的 AI 團隊，更快地規劃、建置和交付軟體，並支援 16 種程式設計 Agent，包括 Claude Code、Codex、Gemini CLI 和內建的 openteams-cli。
+    openteams 是一款開源、以本機為優先的 AI 桌面應用程式，協助獨立開發者透過一支可控的 AI 團隊，更快地規劃、建置和交付軟體，並支援 17 種程式設計 Agent，包括 Claude Code、Codex、Gemini CLI 和內建的 openteams-cli。
   </p>
 
   <p>
@@ -130,6 +130,7 @@ npx openteams-web
 | Hermes | `pip install hermes-agent` |
 | Kiro CLI | `curl -fsSL https://cli.kiro.dev/install \| bash` |
 | DeepSeek Harness（ACP 預覽） | 使用應用程式內固定版本的設定命令建置[官方原始碼](https://github.com/deepseek-ai/deepseek-harness)；OpenTeams 直接使用 Node 啟動其 ACP 伺服器（不使用 `npx`） |
+| [Antigravity CLI（ACP）](https://antigravity.google/docs/cli/acp/) | 在 macOS 和 Linux 上執行 `curl -fsSL https://antigravity.google/cli/install.sh \| bash`<br>在 Windows 的 PowerShell 中執行 `irm https://antigravity.google/cli/install.ps1 \| iex`<br>安裝後執行 `agy acp --login` 登入 |
 | OpenTeams CLI | 已內建於 openteams |
 
 📚 [更多 Agent 安裝指南](https://doc.openteams-lab.com/getting-started)

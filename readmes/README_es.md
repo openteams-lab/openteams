@@ -8,7 +8,7 @@
   <h5>Planifica, construye y entrega — con un equipo de agentes de IA en lugar de uno solo</h5>
 
   <p>
-    openteams es una aplicación de escritorio de IA, de código abierto y local-first, que ayuda a desarrolladores independientes a planificar, construir y entregar software más rápido con un equipo de IA bajo su control, y es compatible con 16 agentes de código, incluidos Claude Code, Codex, Gemini CLI y el agente openteams-cli integrado.
+    openteams es una aplicación de escritorio de IA, de código abierto y local-first, que ayuda a desarrolladores independientes a planificar, construir y entregar software más rápido con un equipo de IA bajo su control, y es compatible con 17 agentes de código, incluidos Claude Code, Codex, Gemini CLI y el agente openteams-cli integrado.
   </p>
 
   <p>
@@ -130,6 +130,7 @@ También puedes conectar agentes de código compatibles como:
 | Hermes | `pip install hermes-agent` |
 | Kiro CLI | `curl -fsSL https://cli.kiro.dev/install \| bash` |
 | DeepSeek Harness (vista previa de ACP) | Compila el [repositorio de código fuente oficial](https://github.com/deepseek-ai/deepseek-harness) con los comandos de configuración de versión fijada de la aplicación; OpenTeams inicia su servidor ACP directamente con Node (sin `npx`) |
+| [Antigravity CLI (ACP)](https://antigravity.google/docs/cli/acp/) | En macOS y Linux, ejecuta `curl -fsSL https://antigravity.google/cli/install.sh \| bash`<br>En Windows, ejecuta `irm https://antigravity.google/cli/install.ps1 \| iex` en PowerShell<br>Inicia sesión con `agy acp --login` |
 | OpenTeams CLI | Incluido con openteams |
 
 📚 [Más guías de instalación de agentes](https://doc.openteams-lab.com/getting-started)

@@ -8,7 +8,7 @@
   <h5>계획하고, 만들고, 출시하세요 — 하나의 AI가 아니라 AI 에이전트 팀과 함께</h5>
 
   <p>
-    openteams는 인디 개발자가 직접 제어하는 AI 팀과 함께 소프트웨어를 더 빠르게 계획하고, 만들고, 출시할 수 있도록 돕는 오픈 소스 로컬 우선 AI 데스크톱 앱이며, Claude Code, Codex, Gemini CLI 및 내장 openteams-cli를 포함한 16개의 코딩 에이전트를 지원합니다.
+    openteams는 인디 개발자가 직접 제어하는 AI 팀과 함께 소프트웨어를 더 빠르게 계획하고, 만들고, 출시할 수 있도록 돕는 오픈 소스 로컬 우선 AI 데스크톱 앱이며, Claude Code, Codex, Gemini CLI 및 내장 openteams-cli를 포함한 17개의 코딩 에이전트를 지원합니다.
   </p>
 
   <p>
@@ -130,6 +130,7 @@ npx openteams-web
 | Hermes | `pip install hermes-agent` |
 | Kiro CLI | `curl -fsSL https://cli.kiro.dev/install \| bash` |
 | DeepSeek Harness(ACP 프리뷰) | 앱 내 고정 버전 설정 명령으로 [공식 소스](https://github.com/deepseek-ai/deepseek-harness)를 빌드하세요. OpenTeams는 ACP 서버를 Node로 직접 실행합니다(`npx` 미사용) |
+| [Antigravity CLI(ACP)](https://antigravity.google/docs/cli/acp/) | macOS와 Linux에서 `curl -fsSL https://antigravity.google/cli/install.sh \| bash` 실행<br>Windows에서는 PowerShell에서 `irm https://antigravity.google/cli/install.ps1 \| iex` 실행<br>설치 후 `agy acp --login`으로 로그인 |
 | OpenTeams CLI | openteams에 내장 |
 
 📚 [더 많은 에이전트 설치 가이드](https://doc.openteams-lab.com/getting-started)
