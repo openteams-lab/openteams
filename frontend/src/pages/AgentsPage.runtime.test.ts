@@ -147,7 +147,14 @@ assert.match(
 );
 assert.match(source, /runnerSupportsAcp\(runner\.runner_type\)/u);
 assert.match(source, /ANTIGRAVITY: antigravitySchema,/u);
-assert.match(sharedBrandSource, /ANTIGRAVITY: \{ title: "Antigravity CLI"/u);
+const antigravityBrand =
+  /ANTIGRAVITY: \{\s*title: "Antigravity CLI",\s*logoSrc: "\/logos\/antigravity-logo\.svg"/u;
+assert.match(source, antigravityBrand);
+assert.match(sharedBrandSource, antigravityBrand);
+assert.match(
+  readFileSync(new URL('../../public/logos/antigravity-logo.svg', import.meta.url), 'utf8'),
+  /^<svg\b/u,
+);
 assert.match(
   source,
   /import qoderCliSchema from "..\/..\/..\/shared\/schemas\/qoder_cli\.json";/u,
