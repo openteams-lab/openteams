@@ -159,11 +159,7 @@ pub async fn merge_worktree(
     let result = service
         .perform_merge(
             session.id,
-            // Integrate the session branch as one combined change. This keeps
-            // the base history free of a synthetic two-parent merge commit
-            // without forcing the user to resolve the same area once per
-            // session commit.
-            SessionWorktreeMergeOperation::SquashMerge,
+            SessionWorktreeMergeOperation::CherryPick,
             payload.target_branch,
             payload.commit_message,
         )

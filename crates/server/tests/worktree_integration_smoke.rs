@@ -228,6 +228,30 @@ async fn session_worktree_routes_cover_main_merge_conflict_and_cleanup_flows() -
     fs::write(clean_path.join("session.txt"), "from isolated worktree\n")?;
     git(&clean_path, &["add", "session.txt"])?;
     git(&clean_path, &["commit", "-m", "smoke session change"])?;
+    fs::write(base.join("created-on-base.txt"), "separate base commit\n")?;
+    git(&base, &["add", "created-on-base.txt"])?;
+    git(&base, &["commit", "-m", "create on base"])?;
+    let base_head = git(&base, &["rev-parse", "HEAD"])?;
+    git(
+        &clean_path,
+        &["merge", "--no-ff", "-m", "merge base into session", "main"],
+    )?;
+    fs::write(clean_path.join("session.txt"), "from two session commits\n")?;
+    git(
+        &clean_path,
+        &[
+            "commit",
+            "--author=Session Author <session@example.test>",
+            "-am",
+            "follow-up",
+            "-m",
+            "Original body",
+        ],
+    )?;
+    let commit_format = "--format=%an <%ae> %aI%n%B";
+    let source_history = git(&clean_path, &["log", "--first-parent", "-3", commit_format])?;
+    fs::write(base.join("notes.txt"), "local staged edit\n")?;
+    git(&base, &["add", "notes.txt"])?;
     fs::create_dir_all(base.join(".openteams/context"))?;
     fs::write(
         base.join(".openteams/context/runtime.jsonl"),
@@ -262,9 +286,19 @@ async fn session_worktree_routes_cover_main_merge_conflict_and_cleanup_flows() -
             data(&merge_response)?.get("worktree").unwrap(),
             "merge_operation"
         )?,
-        "squash_merge"
+        "cherry_pick"
     );
-    assert!(base.join("session.txt").exists());
+    assert_eq!(
+        fs::read_to_string(base.join("session.txt"))?,
+        "from two session commits\n"
+    );
+    assert_eq!(git(&base, &["log", "-3", commit_format])?, source_history);
+    assert_eq!(git(&base, &["rev-parse", "HEAD~3"])?, base_head);
+    assert_eq!(git(&base, &["show", "HEAD:notes.txt"])?, "base notes");
+    assert_eq!(
+        fs::read_to_string(base.join("notes.txt"))?,
+        "local staged edit\n"
+    );
     assert_eq!(git(&base, &["ls-files", ".openteams"])?, "");
     // Merged worktrees stay active until an explicit discard, so the session
     // source-control workspace remains the worktree path.
@@ -298,8 +332,23 @@ async fn session_worktree_routes_cover_main_merge_conflict_and_cleanup_flows() -
     git(&conflict_path, &["add", "conflict.txt"])?;
     git(
         &conflict_path,
-        &["commit", "-m", "smoke session conflict change"],
+        &[
+            "commit",
+            "-m",
+            "smoke session conflict change",
+            "-m",
+            "# Original conflict body",
+        ],
     )?;
+    fs::write(
+        conflict_path.join("conflict.txt"),
+        "second session change\n",
+    )?;
+    git(
+        &conflict_path,
+        &["commit", "-am", "second conflicting change"],
+    )?;
+    let conflict_source_history = git(&conflict_path, &["log", "-2", commit_format])?;
     fs::write(base.join("conflict.txt"), "current side\n")?;
     git(&base, &["add", "conflict.txt"])?;
     git(&base, &["commit", "-m", "base conflict change"])?;
@@ -322,6 +371,15 @@ async fn session_worktree_routes_cover_main_merge_conflict_and_cleanup_flows() -
         "needs_conflict_resolution"
     );
     assert!(conflict_path.exists());
+    fs::write(
+        conflict_path.join("after-start.txt"),
+        "added while resolving\n",
+    )?;
+    git(&conflict_path, &["add", "after-start.txt"])?;
+    git(
+        &conflict_path,
+        &["commit", "-m", "added while resolving conflicts"],
+    )?;
 
     let (status, list_response) = api(
         &app,
@@ -364,14 +422,36 @@ async fn session_worktree_routes_cover_main_merge_conflict_and_cleanup_flows() -
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{continue_response}");
+    assert_eq!(
+        str_field(data(&continue_response)?, "status")?,
+        "needs_conflict_resolution"
+    );
+    assert!(!base.join("after-start.txt").exists());
+
+    let (status, resolve_response) = api(
+        &app,
+        Method::POST,
+        format!("/api/chat/sessions/{conflict_id}/worktree/merge-conflicts/resolve"),
+        Some(json!({ "path": "conflict.txt", "content": "resolved smoke\n" })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{resolve_response}");
+    let (status, continue_response) = api(
+        &app,
+        Method::POST,
+        format!("/api/chat/sessions/{conflict_id}/worktree/merge/continue"),
+        Some(json!({})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{continue_response}");
     assert_eq!(str_field(data(&continue_response)?, "status")?, "merged");
     assert_eq!(
         fs::read_to_string(base.join("conflict.txt"))?,
         "resolved smoke\n"
     );
     assert_eq!(
-        git(&base, &["log", "-1", "--format=%s"])?,
-        "smoke conflict resolved"
+        git(&base, &["log", "-2", commit_format])?,
+        conflict_source_history,
     );
     assert!(!git(&base, &["log", "--format=%s"])?.contains("Merge OpenTeams session changes"));
     assert_eq!(
@@ -381,12 +461,48 @@ async fn session_worktree_routes_cover_main_merge_conflict_and_cleanup_flows() -
         2,
         "conflict resolution must not create a merge commit"
     );
+    assert!(!base.join("after-start.txt").exists());
+    let (status, worktree_response) = api(
+        &app,
+        Method::GET,
+        format!("/api/chat/sessions/{conflict_id}/worktree"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{worktree_response}");
+    assert_eq!(str_field(data(&worktree_response)?, "status")?, "dirty");
+    let (status, merge_response) = api(
+        &app,
+        Method::POST,
+        format!("/api/chat/sessions/{conflict_id}/worktree/merge"),
+        Some(json!({})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{merge_response}");
+    assert_eq!(data(&merge_response)?["has_conflicts"], false);
+    assert_eq!(
+        git(&base, &["log", "-1", "--format=%s"])?,
+        "added while resolving conflicts"
+    );
+    assert_eq!(
+        git(&base, &["log", "-2", "--skip=1", commit_format])?,
+        conflict_source_history
+    );
 
     let aborting =
         create_session(&app, project_id, "conflict abort", &base, Some("isolated")).await?;
     let abort_id = str_field(&aborting, "id")?;
     let abort_worktree = prepare_worktree(&app, abort_id).await?;
     let abort_path = PathBuf::from(str_field(&abort_worktree, "worktree_path")?);
+    fs::write(
+        abort_path.join("abort-first.txt"),
+        "applies before the conflict\n",
+    )?;
+    git(&abort_path, &["add", "abort-first.txt"])?;
+    git(
+        &abort_path,
+        &["commit", "-m", "first commit in aborted sequence"],
+    )?;
     fs::write(abort_path.join("conflict.txt"), "abort session side\n")?;
     git(&abort_path, &["add", "conflict.txt"])?;
     git(
@@ -396,6 +512,7 @@ async fn session_worktree_routes_cover_main_merge_conflict_and_cleanup_flows() -
     fs::write(base.join("conflict.txt"), "abort current side\n")?;
     git(&base, &["add", "conflict.txt"])?;
     git(&base, &["commit", "-m", "base abort conflict change"])?;
+    let before_abort_merge = git(&base, &["rev-parse", "HEAD"])?;
     let (status, abort_merge_response) = api(
         &app,
         Method::POST,
@@ -411,6 +528,7 @@ async fn session_worktree_routes_cover_main_merge_conflict_and_cleanup_flows() -
         Some(true)
     );
     assert!(abort_path.exists());
+    assert!(base.join("abort-first.txt").exists());
     let (status, abort_response) = api(
         &app,
         Method::POST,
@@ -420,6 +538,12 @@ async fn session_worktree_routes_cover_main_merge_conflict_and_cleanup_flows() -
     .await?;
     assert_eq!(status, StatusCode::OK, "{abort_response}");
     assert!(abort_path.exists());
+    assert_eq!(git(&base, &["rev-parse", "HEAD"])?, before_abort_merge);
+    assert!(!base.join("abort-first.txt").exists());
+    assert_eq!(
+        fs::read_to_string(base.join("notes.txt"))?,
+        "local staged edit\n"
+    );
     let abort_status = str_field(data(&abort_response)?, "status")?;
     assert!(matches!(abort_status, "active" | "dirty"));
     let (status, discard_response) = api(

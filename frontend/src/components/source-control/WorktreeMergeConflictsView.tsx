@@ -282,6 +282,7 @@ export const WorktreeMergeConflictsView: React.FC<
   // a parallel bulk run (state updates alone would be too late).
   const bulkRunningRef = useRef(false);
   const [commitMessage, setCommitMessage] = useState('');
+  const [canEditCommitMessage, setCanEditCommitMessage] = useState(false);
   const [currentBranch, setCurrentBranch] = useState('HEAD');
   const [incomingBranch, setIncomingBranch] = useState('session');
 
@@ -319,6 +320,7 @@ export const WorktreeMergeConflictsView: React.FC<
       .getStatus(sessionId)
       .then((worktree) => {
         if (cancelled || !worktree) return;
+        setCanEditCommitMessage(worktree.merge_operation !== 'cherry_pick');
         setCurrentBranch(
           worktree.merge_target_branch ?? worktree.base_branch ?? 'HEAD',
         );
@@ -514,7 +516,7 @@ export const WorktreeMergeConflictsView: React.FC<
         }
       }
       const worktree = await chatSessionWorktreeApi.continueMerge(sessionId, {
-        commit_message: commitMessage.trim() || null,
+        commit_message: canEditCommitMessage ? commitMessage.trim() || null : null,
       });
       if (worktree.status === 'needs_conflict_resolution') {
         // Keep the resolver open if a compatible backend reports another
@@ -776,6 +778,7 @@ export const WorktreeMergeConflictsView: React.FC<
             {tr('worktree.merge.abort', 'Abort merge')}
           </WorktreeConflictActionButton>
           <input
+            hidden={!canEditCommitMessage}
             type="text"
             value={commitMessage}
             onChange={(e) => setCommitMessage(e.target.value)}

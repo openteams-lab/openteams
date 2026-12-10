@@ -1265,7 +1265,7 @@ async fn squash_merge_combines_session_commits_and_tracks_incremental_cursor() {
 }
 
 #[tokio::test]
-async fn squash_merge_resolves_multi_commit_conflict_once_without_replaying_it() {
+async fn cherry_pick_after_squash_preserves_previous_conflict_resolution() {
     let pool = setup_pool().await;
     let service = SessionWorktreeService::new(pool.clone());
     let session_id = Uuid::new_v4();
@@ -1325,11 +1325,12 @@ async fn squash_merge_resolves_multi_commit_conflict_once_without_replaying_it()
     let head_parents = git(&base, &["rev-list", "--parents", "-n", "1", "HEAD"]);
     assert_eq!(head_parents.split_whitespace().count(), 2);
 
-    // A later session commit that does not touch README must integrate from
-    // the recorded cursor instead of replaying the already-resolved change.
-    std::fs::write(worktree_path.join("later.txt"), "later\n").expect("write later change");
-    git(&worktree_path, &["add", "later.txt"]);
-    git(&worktree_path, &["commit", "-m", "later session commit"]);
+    // Even a commit without a tree diff needs to appear on the target, without
+    // replaying the previously resolved squash.
+    git(
+        &worktree_path,
+        &["commit", "--allow-empty", "-m", "later session commit"],
+    );
     let dirty = service
         .get_latest_for_session(session_id)
         .await
@@ -1340,14 +1341,17 @@ async fn squash_merge_resolves_multi_commit_conflict_once_without_replaying_it()
     let repeated = service
         .perform_merge(
             session_id,
-            SessionWorktreeMergeOperation::SquashMerge,
+            SessionWorktreeMergeOperation::CherryPick,
             None,
-            Some("later squash".to_string()),
+            None,
         )
         .await
         .expect("merge later change without replaying old conflict");
     assert!(!repeated.has_conflicts);
-    assert!(base.join("later.txt").exists());
+    assert_eq!(
+        git(&base, &["log", "-1", "--format=%s"]),
+        "later session commit"
+    );
     assert_eq!(
         std::fs::read_to_string(base.join("README.md")).expect("read retained resolution"),
         "resolved once\n"

@@ -1,8 +1,10 @@
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
+    sync::{Arc, LazyLock},
 };
 
+use dashmap::DashMap;
 use db::models::chat_session_worktree::{
     CreateSessionWorktree, SessionWorktree, SessionWorktreeError as ModelCasError,
     SessionWorktreeMergeOperation, SessionWorktreeMode, SessionWorktreeStatus,
@@ -12,6 +14,7 @@ use sqlx::{Pool, Sqlite};
 use thiserror::Error;
 use tokio::{
     process::Command,
+    sync::{Mutex, OwnedMutexGuard},
     time::{Duration, timeout},
 };
 use tracing::{debug, info, warn};
@@ -34,6 +37,8 @@ const SHORT_ID_LEN: usize = 8;
 const SESSION_BRANCH_PREFIX: &str = "openteams/session/";
 
 const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
+static WORKTREE_MERGE_LOCKS: LazyLock<DashMap<PathBuf, Arc<Mutex<()>>>> =
+    LazyLock::new(DashMap::new);
 
 #[derive(Debug, Error)]
 pub enum SessionWorktreeError {
@@ -204,7 +209,7 @@ pub struct MergeResult {
 
 /// Internal outcome of the merge git operations.
 enum MergeOutcome {
-    Success,
+    Success { integrated_tip: Option<String> },
     Conflicts(Vec<String>),
 }
 
@@ -864,11 +869,10 @@ impl SessionWorktreeService {
     /// 2. Verify the base workspace is on the base branch and has no
     ///    in-progress merge/rebase.
     /// 3. Apply the requested integration strategy in the base workspace.
-    ///    The route-facing default combines the session branch into one
-    ///    single-parent squash commit, so all conflicts surface together.
+    ///    The route uses cherry-pick to preserve each session commit message.
     /// 4. If conflicts are detected: transition to `needs_conflict_resolution`
     ///    and persist the conflict file list. The worktree is NOT deleted.
-    /// 5. If no conflicts: `git commit`, transition to `merged`.
+    /// 5. If no conflicts: transition to `merged` and record any cursor advance.
     /// 6. On unexpected error: abort the Git state and transition back to
     ///    `dirty`.
     pub async fn perform_merge(
@@ -878,6 +882,7 @@ impl SessionWorktreeService {
         target_branch: Option<String>,
         commit_message: Option<String>,
     ) -> Result<MergeResult, SessionWorktreeError> {
+        let _workspace_lock = self.lock_merge_workspace(session_id).await?;
         // 1. Load the active worktree row and run preconditions BEFORE
         //    transitioning to `merging`. We intentionally do not require a
         //    clean base workspace; Git decides whether the local changes can
@@ -899,13 +904,10 @@ impl SessionWorktreeService {
             .execute_merge(&merging_row, commit_message.as_deref())
             .await
         {
-            Ok(MergeOutcome::Success) => {
-                let merged = match merging_row.merge_operation {
-                    Some(
-                        SessionWorktreeMergeOperation::CherryPick
-                        | SessionWorktreeMergeOperation::SquashMerge,
-                    ) => {
-                        self.mark_cursor_integration_merged(session_id, &merging_row)
+            Ok(MergeOutcome::Success { integrated_tip }) => {
+                let merged = match integrated_tip {
+                    Some(tip) => {
+                        self.mark_cursor_integration_merged(session_id, &merging_row, &tip)
                             .await?
                     }
                     _ => self.mark_merged(session_id).await?,
@@ -927,6 +929,10 @@ impl SessionWorktreeService {
                 })
             }
             Err(err) => {
+                if operation == SessionWorktreeMergeOperation::CherryPick {
+                    self.abort_cherry_pick(Path::new(&merging_row.base_workspace_path))
+                        .await?;
+                }
                 let _ = self.abort_merge(session_id, false).await;
                 Err(err)
             }
@@ -973,7 +979,9 @@ impl SessionWorktreeService {
     ) -> Result<MergeOutcome, SessionWorktreeError> {
         match row.merge_operation {
             Some(SessionWorktreeMergeOperation::CherryPick) => {
-                return self.execute_cherry_pick(row).await;
+                return self
+                    .execute_cherry_pick(row, row.base_commit.as_deref())
+                    .await;
             }
             Some(SessionWorktreeMergeOperation::SquashMerge) => {
                 return self.execute_squash_merge(row, commit_message).await;
@@ -1019,7 +1027,9 @@ impl SessionWorktreeService {
                 .await?;
         }
 
-        Ok(MergeOutcome::Success)
+        Ok(MergeOutcome::Success {
+            integrated_tip: None,
+        })
     }
 
     /// Apply the net tree change since the last integrated session commit as
@@ -1082,7 +1092,9 @@ impl SessionWorktreeService {
         };
         if patch_is_empty {
             let _ = tokio::fs::remove_file(&patch_path).await;
-            return Ok(MergeOutcome::Success);
+            return Ok(MergeOutcome::Success {
+                integrated_tip: Some(session_tip),
+            });
         }
 
         // Keep unrelated base-workspace edits out of the squash commit. This
@@ -1150,88 +1162,141 @@ impl SessionWorktreeService {
             }
         }
 
-        Ok(MergeOutcome::Success)
+        Ok(MergeOutcome::Success {
+            integrated_tip: Some(session_tip),
+        })
     }
 
-    /// Apply commits after the worktree's integration cursor. The cursor is
-    /// advanced after a successful run so repeat merges only apply commits
-    /// created since the previous integration.
+    /// Use one Git sequence so abort restores the target to before the entire
+    /// integration, even if some of its commits have already been applied.
     async fn execute_cherry_pick(
         &self,
         row: &SessionWorktree,
-    ) -> Result<MergeOutcome, SessionWorktreeError> {
-        self.execute_cherry_pick_after(row, row.base_commit.as_deref())
-            .await
-    }
-
-    async fn execute_cherry_pick_after(
-        &self,
-        row: &SessionWorktree,
         cursor: Option<&str>,
     ) -> Result<MergeOutcome, SessionWorktreeError> {
         let base_workspace = PathBuf::from(&row.base_workspace_path);
-        for commit in self.pending_cherry_pick_commits(row, cursor).await? {
-            let result = self
-                .run_git(&base_workspace, &["cherry-pick", commit.as_str()])
-                .await;
-            if let Err(err) = result {
-                let conflicts = self.list_unmerged_paths(&base_workspace).await?;
-                if !conflicts.is_empty() {
-                    return Ok(MergeOutcome::Conflicts(conflicts));
-                }
+        let (range, tip) = self.cherry_pick_range(row, cursor).await?;
+        if self
+            .run_git(&base_workspace, &["rev-list", "-1", &range, "^HEAD"])
+            .await?
+            .trim()
+            .is_empty()
+        {
+            return Ok(MergeOutcome::Success {
+                integrated_tip: Some(tip),
+            });
+        }
+
+        // Local edits stay in the working tree and out of the replayed commits.
+        let staged_paths = self
+            .run_git_nul_paths(&base_workspace, &["diff", "--cached", "--name-only", "-z"])
+            .await?;
+        self.unstage_pre_merge_dirty_paths(&base_workspace, &staged_paths)
+            .await?;
+        // Replay merge commits relative to the session's first parent and
+        // exclude commits already reachable from the target branch.
+        let result = self
+            .run_git(
+                &base_workspace,
+                &[
+                    "cherry-pick",
+                    "--keep-redundant-commits",
+                    "--mainline",
+                    "1",
+                    "--topo-order",
+                    &range,
+                    "^HEAD",
+                ],
+            )
+            .await;
+        self.cherry_pick_outcome(&base_workspace, tip, result).await
+    }
+
+    async fn cherry_pick_outcome(
+        &self,
+        base_workspace: &Path,
+        tip: String,
+        result: Result<String, SessionWorktreeError>,
+    ) -> Result<MergeOutcome, SessionWorktreeError> {
+        if let Err(err) = result {
+            let conflicts = self.list_unmerged_paths(base_workspace).await?;
+            if conflicts.is_empty() {
                 return Err(err);
             }
+            return Ok(MergeOutcome::Conflicts(conflicts));
         }
-        Ok(MergeOutcome::Success)
+        Ok(MergeOutcome::Success {
+            integrated_tip: Some(tip),
+        })
     }
 
-    async fn pending_cherry_pick_commits(
+    async fn cherry_pick_range(
         &self,
         row: &SessionWorktree,
         cursor: Option<&str>,
-    ) -> Result<Vec<String>, SessionWorktreeError> {
+    ) -> Result<(String, String), SessionWorktreeError> {
         let base_workspace = PathBuf::from(&row.base_workspace_path);
+        let tip = self
+            .run_git(
+                &base_workspace,
+                &["rev-parse", "--verify", &row.branch_name],
+            )
+            .await?
+            .trim()
+            .to_string();
         let cursor = match cursor {
             Some(value) => value.to_string(),
             None => self
                 .run_git(
                     &base_workspace,
-                    &[
-                        "merge-base",
-                        row.base_branch.as_str(),
-                        row.branch_name.as_str(),
-                    ],
+                    &["merge-base", row.base_branch.as_str(), tip.as_str()],
                 )
                 .await?
                 .trim()
                 .to_string(),
         };
-        let range = format!("{cursor}..{}", row.branch_name);
-        let output = self
-            .run_git(&base_workspace, &["rev-list", "--reverse", range.as_str()])
+        Ok((format!("{cursor}..{tip}"), tip))
+    }
+
+    /// The last pick is the source tip captured at start. The session branch
+    /// may have moved while the user was resolving conflicts.
+    async fn cherry_pick_sequence_tip(
+        &self,
+        base_workspace: &Path,
+    ) -> Result<Option<String>, SessionWorktreeError> {
+        let todo_path = self
+            .run_git(
+                base_workspace,
+                &["rev-parse", "--git-path", "sequencer/todo"],
+            )
             .await?;
-        Ok(output
+        let todo = match tokio::fs::read(base_workspace.join(todo_path.trim())).await {
+            Ok(todo) => todo,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(err.into()),
+        };
+        let todo = String::from_utf8_lossy(&todo);
+        let source = todo
             .lines()
-            .filter(|line| !line.is_empty())
-            .map(str::to_owned)
-            .collect())
+            .rev()
+            .find_map(|line| line.strip_prefix("pick ")?.split_whitespace().next());
+        let Some(source) = source else {
+            return Ok(None);
+        };
+        let tip = self
+            .run_git(base_workspace, &["rev-parse", "--verify", source])
+            .await?;
+        Ok(Some(tip.trim().to_string()))
     }
 
     async fn mark_cursor_integration_merged(
         &self,
         session_id: Uuid,
         row: &SessionWorktree,
+        integrated_tip: &str,
     ) -> Result<SessionWorktree, SessionWorktreeError> {
-        let base_workspace = PathBuf::from(&row.base_workspace_path);
-        let integrated_tip = self
-            .run_git(&base_workspace, &["rev-parse", row.branch_name.as_str()])
-            .await?
-            .trim()
-            .to_string();
-        let merged = self.mark_merged(session_id).await?;
-        SessionWorktree::record_base_commit(&self.pool, merged.id, Some(&integrated_tip))
-            .await
-            .map_err(Into::into)
+        SessionWorktree::record_base_commit(&self.pool, row.id, Some(integrated_tip)).await?;
+        self.mark_merged(session_id).await
     }
 
     /// List conflicted (unmerged) files for a session whose worktree is in
@@ -1360,6 +1425,7 @@ impl SessionWorktreeService {
         session_id: Uuid,
         commit_message: Option<String>,
     ) -> Result<SessionWorktree, SessionWorktreeError> {
+        let _workspace_lock = self.lock_merge_workspace(session_id).await?;
         let row = self.require_conflict_resolution(session_id).await?;
         let base_workspace = PathBuf::from(&row.base_workspace_path);
 
@@ -1370,52 +1436,76 @@ impl SessionWorktreeService {
 
         if row.merge_operation == Some(SessionWorktreeMergeOperation::CherryPick) {
             let cherry_pick_head = self
-                .run_git(&base_workspace, &["rev-parse", "CHERRY_PICK_HEAD"])
+                .run_git(
+                    &base_workspace,
+                    &["rev-parse", "--verify", "CHERRY_PICK_HEAD"],
+                )
                 .await?
                 .trim()
                 .to_string();
-            let staged_paths = self
-                .run_git_nul_paths(&base_workspace, &["diff", "--cached", "--name-only", "-z"])
-                .await?;
-            if staged_paths.is_empty() {
-                // Resolving every conflict to the current/base side can make
-                // the cherry-pick empty. Skip it instead of manufacturing an
-                // empty replacement commit.
-                self.run_git(&base_workspace, &["cherry-pick", "--skip"])
-                    .await?;
-            } else {
-                // Avoid opening an editor while retaining the original commit
-                // message recorded by CHERRY_PICK_HEAD.
-                self.run_git(
-                    &base_workspace,
-                    &["-c", "core.editor=true", "cherry-pick", "--continue"],
-                )
-                .await?;
-                if let Some(message) = commit_message
-                    .as_deref()
-                    .filter(|value| !value.trim().is_empty())
-                {
-                    self.run_git(&base_workspace, &["commit", "--amend", "-m", message])
-                        .await?;
-                }
-            }
+            let sequence_tip = self.cherry_pick_sequence_tip(&base_workspace).await?;
 
-            return match self
-                .execute_cherry_pick_after(&row, Some(&cherry_pick_head))
-                .await?
-            {
-                MergeOutcome::Success => {
-                    self.mark_cursor_integration_merged(session_id, &row).await
+            // Reuse the source message and author verbatim, even when the
+            // resolution deliberately leaves this commit with no file changes.
+            self.run_git(
+                &base_workspace,
+                &[
+                    "commit",
+                    "--allow-empty",
+                    "--cleanup=verbatim",
+                    "-C",
+                    &cherry_pick_head,
+                ],
+            )
+            .await?;
+
+            let result = match sequence_tip {
+                Some(tip) if tip == cherry_pick_head => Ok(MergeOutcome::Success {
+                    integrated_tip: Some(tip),
+                }),
+                Some(tip) => {
+                    let result = self
+                        .run_git(&base_workspace, &["cherry-pick", "--continue"])
+                        .await;
+                    self.cherry_pick_outcome(&base_workspace, tip, result).await
                 }
-                MergeOutcome::Conflicts(files) => {
+                // Older versions started one cherry-pick per commit.
+                None => {
+                    self.execute_cherry_pick(&row, Some(&cherry_pick_head))
+                        .await
+                }
+            };
+
+            return match result {
+                Ok(MergeOutcome::Success {
+                    integrated_tip: Some(tip),
+                }) => {
+                    self.mark_cursor_integration_merged(session_id, &row, &tip)
+                        .await
+                }
+                Ok(MergeOutcome::Success {
+                    integrated_tip: None,
+                }) => self.mark_merged(session_id).await,
+                Ok(MergeOutcome::Conflicts(files)) => {
                     SessionWorktree::set_conflict_files(&self.pool, row.id, &files)
                         .await
                         .map_err(Into::into)
+                }
+                Err(err) => {
+                    self.abort_cherry_pick(&base_workspace).await?;
+                    self.abort_merge(session_id, false).await?;
+                    Err(err)
                 }
             };
         }
 
         if row.merge_operation == Some(SessionWorktreeMergeOperation::SquashMerge) {
+            let session_tip = self
+                .run_git(
+                    &base_workspace,
+                    &["rev-parse", "--verify", &row.branch_name],
+                )
+                .await?;
             let staged_paths = self
                 .run_git_nul_paths(&base_workspace, &["diff", "--cached", "--name-only", "-z"])
                 .await?;
@@ -1427,7 +1517,9 @@ impl SessionWorktreeService {
                 self.run_git(&base_workspace, &["commit", "-m", message])
                     .await?;
             }
-            return self.mark_cursor_integration_merged(session_id, &row).await;
+            return self
+                .mark_cursor_integration_merged(session_id, &row, session_tip.trim())
+                .await;
         }
 
         let message = commit_message
@@ -1447,6 +1539,7 @@ impl SessionWorktreeService {
         &self,
         session_id: Uuid,
     ) -> Result<SessionWorktree, SessionWorktreeError> {
+        let _workspace_lock = self.lock_merge_workspace(session_id).await?;
         let row = SessionWorktree::find_active_by_session(&self.pool, session_id)
             .await?
             .ok_or(SessionWorktreeError::NoActiveWorktree(session_id))?;
@@ -1461,28 +1554,62 @@ impl SessionWorktreeService {
         // Abort the operation that was persisted when the integration began.
         // Squash integration has no MERGE_HEAD, so reset its index/worktree
         // changes while preserving unrelated local edits.
-        if row.merge_operation == Some(SessionWorktreeMergeOperation::SquashMerge) {
-            self.run_git(&base_workspace, &["reset", "--merge", "HEAD"])
-                .await?;
-        } else {
-            let abort_args =
-                if row.merge_operation == Some(SessionWorktreeMergeOperation::CherryPick) {
-                    ["cherry-pick", "--abort"]
-                } else {
-                    ["merge", "--abort"]
-                };
-            let _ = self.run_git(&base_workspace, &abort_args).await;
-            let _ = self
-                .run_git(&base_workspace, &["reset", "--hard", "HEAD"])
-                .await;
+        match row.merge_operation {
+            Some(SessionWorktreeMergeOperation::SquashMerge) => {
+                self.run_git(&base_workspace, &["reset", "--merge", "HEAD"])
+                    .await?;
+            }
+            Some(SessionWorktreeMergeOperation::CherryPick) => {
+                self.abort_cherry_pick(&base_workspace).await?;
+            }
+            _ => {
+                let _ = self.run_git(&base_workspace, &["merge", "--abort"]).await;
+                let _ = self
+                    .run_git(&base_workspace, &["reset", "--hard", "HEAD"])
+                    .await;
+            }
         }
 
         self.abort_merge(session_id, false).await
     }
 
+    async fn abort_cherry_pick(&self, base_workspace: &Path) -> Result<(), SessionWorktreeError> {
+        if self
+            .cherry_pick_sequence_tip(base_workspace)
+            .await?
+            .is_some()
+            || self
+                .run_git(
+                    base_workspace,
+                    &["rev-parse", "--verify", "CHERRY_PICK_HEAD"],
+                )
+                .await
+                .is_ok()
+        {
+            self.run_git(base_workspace, &["cherry-pick", "--abort"])
+                .await?;
+        }
+        Ok(())
+    }
+
     // -----------------------------------------------------------------
     // Private Git helpers
     // -----------------------------------------------------------------
+
+    async fn lock_merge_workspace(
+        &self,
+        session_id: Uuid,
+    ) -> Result<OwnedMutexGuard<()>, SessionWorktreeError> {
+        let row = SessionWorktree::find_active_by_session(&self.pool, session_id)
+            .await?
+            .ok_or(SessionWorktreeError::NoActiveWorktree(session_id))?;
+        let workspace = PathBuf::from(row.base_workspace_path);
+        let key = tokio::fs::canonicalize(&workspace)
+            .await
+            .unwrap_or(workspace);
+        let lock = WORKTREE_MERGE_LOCKS.entry(key).or_default().clone();
+        Ok(lock.lock_owned().await)
+    }
 
     async fn require_conflict_resolution(
         &self,
@@ -1554,43 +1681,22 @@ impl SessionWorktreeService {
             return Ok(false);
         }
 
-        match row.merge_operation {
-            Some(SessionWorktreeMergeOperation::CherryPick) => {
-                return Ok(!self
-                    .pending_cherry_pick_commits(row, row.base_commit.as_deref())
-                    .await?
-                    .is_empty());
-            }
-            Some(SessionWorktreeMergeOperation::SquashMerge) => {
-                let cursor = match row.base_commit.as_deref() {
-                    Some(value) => value.to_string(),
-                    None => self
-                        .run_git(
-                            &base_workspace,
-                            &[
-                                "merge-base",
-                                row.base_branch.as_str(),
-                                row.branch_name.as_str(),
-                            ],
-                        )
-                        .await?
-                        .trim()
-                        .to_string(),
-                };
-                let changed_paths = self
-                    .run_git(
-                        &base_workspace,
-                        &[
-                            "diff",
-                            "--name-only",
-                            cursor.as_str(),
-                            row.branch_name.as_str(),
-                        ],
-                    )
-                    .await?;
-                return Ok(!changed_paths.trim().is_empty());
-            }
-            _ => {}
+        if matches!(
+            row.merge_operation,
+            Some(
+                SessionWorktreeMergeOperation::CherryPick
+                    | SessionWorktreeMergeOperation::SquashMerge
+            )
+        ) {
+            let (range, _) = self
+                .cherry_pick_range(row, row.base_commit.as_deref())
+                .await?;
+            let target = format!("^{}", row.base_branch);
+            return Ok(!self
+                .run_git(&base_workspace, &["rev-list", "-1", &range, &target])
+                .await?
+                .trim()
+                .is_empty());
         }
 
         let output = Command::new("git")
@@ -1700,7 +1806,10 @@ impl SessionWorktreeService {
         } else {
             repo_path.join(&git_dir)
         };
-        if git_path.join("rebase-merge").exists() || git_path.join("rebase-apply").exists() {
+        if git_path.join("rebase-merge").exists()
+            || git_path.join("rebase-apply").exists()
+            || git_path.join("sequencer/todo").exists()
+        {
             return Ok(true);
         }
         Ok(!self.list_unmerged_paths(repo_path).await?.is_empty())
