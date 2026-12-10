@@ -2105,6 +2105,7 @@ mod tests {
         let runtime_only_paths = [
             (BaseCodingAgent::KiroCli, "cli.json"),
             (BaseCodingAgent::DeepseekHarness, "cordis.yml"),
+            (BaseCodingAgent::Antigravity, "settings.json"),
         ];
 
         for (runner, runtime_file_name, mcp_file_name) in separate_paths {
