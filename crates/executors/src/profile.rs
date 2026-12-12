@@ -568,7 +568,8 @@ mod tests {
     fn default_profiles_include_supported_codex_models() {
         let profiles = ExecutorConfigs::from_defaults();
 
-        assert_codex_model(&profiles, "DEFAULT", "gpt-6-astra");
+        assert_codex_model(&profiles, "DEFAULT", "gpt-6.2-sol");
+        assert_codex_model(&profiles, "GPT_6.3_ASTRA", "gpt-6.3-astra");
         assert_codex_model(&profiles, "GPT_6.2_ASTRA", "gpt-6.2-astra");
         assert_codex_model(&profiles, "GPT_6.2_SOL", "gpt-6.2-sol");
         assert_codex_model(&profiles, "GPT_6.1_TERRA", "gpt-6.1-terra");
