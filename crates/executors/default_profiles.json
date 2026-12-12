@@ -177,7 +177,14 @@
     "CODEX": {
       "DEFAULT": {
         "CODEX": {
-          "model": "gpt-6-astra",
+          "model": "gpt-6.2-sol",
+          "sandbox": "danger-full-access",
+          "model_reasoning_summary": "auto"
+        }
+      },
+      "GPT_6.3_ASTRA": {
+        "CODEX": {
+          "model": "gpt-6.3-astra",
           "sandbox": "danger-full-access",
           "model_reasoning_summary": "auto"
         }
