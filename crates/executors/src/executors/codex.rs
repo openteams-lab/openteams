@@ -425,7 +425,7 @@ impl StandardCodingAgentExecutor for Codex {
 }
 
 impl Codex {
-    const BASE_COMMAND: &'static str = "npx -y @openai/codex@0.167.0";
+    const BASE_COMMAND: &'static str = "npx -y @openai/codex@0.177.4";
 
     pub fn base_command() -> &'static str {
         Self::BASE_COMMAND
@@ -951,13 +951,18 @@ mod tests {
     }
 
     #[test]
-    fn base_command_uses_codex_0_167_0() {
-        assert_eq!(Codex::base_command(), "npx -y @openai/codex@0.167.0");
+    fn base_command_uses_codex_0_177_4() {
+        assert_eq!(Codex::base_command(), "npx -y @openai/codex@0.177.4");
     }
 
     #[test]
     fn new_models_and_efforts_survive_start_resume_and_serialization() {
-        for model in ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra"] {
+        for model in [
+            "gpt-6.3-astra",
+            "gpt-6.2-astra",
+            "gpt-6.2-sol",
+            "gpt-6.1-terra",
+        ] {
             for effort in [
                 "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
             ] {
