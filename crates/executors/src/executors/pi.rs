@@ -1457,7 +1457,14 @@ rl.on("close", () => {
     #[cfg(unix)]
     #[test]
     fn pi_acp_direct_spawn_contract_executes_launcher_and_preserves_arguments() {
-        use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+        use std::{
+            fs,
+            io::ErrorKind,
+            os::unix::fs::PermissionsExt,
+            process::Command,
+            thread,
+            time::{Duration, Instant},
+        };
 
         assert!(resolve_executable_path_blocking("node").is_some());
         let temp = tempfile::tempdir().expect("temporary NPX environment");
@@ -1501,7 +1508,8 @@ rl.on("close", () => {
             bin.display(),
             std::env::var("PATH").unwrap_or_default()
         );
-        let status = Command::new(&launcher)
+        let mut command = Command::new(&launcher);
+        command
             .args(["--mode", "rpc", "--no-themes"])
             .env("PATH", path)
             .env(
@@ -1510,9 +1518,20 @@ rl.on("close", () => {
             )
             .env("OPENTEAMS_PI_APPROVAL_EXTENSION", &approval)
             .env("OPENTEAMS_PI_MCP_EXTENSION", &mcp)
-            .env("OPENTEAMS_PI_ENABLE_MCP_EXTENSION", "1")
-            .status()
-            .expect("run launcher");
+            .env("OPENTEAMS_PI_ENABLE_MCP_EXTENSION", "1");
+        // A concurrent fork can retain the fixture's write descriptor until it execs.
+        let spawn_deadline = Instant::now() + Duration::from_secs(1);
+        let status = loop {
+            match command.status() {
+                Err(error)
+                    if error.kind() == ErrorKind::ExecutableFileBusy
+                        && Instant::now() < spawn_deadline =>
+                {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                result => break result.expect("run launcher"),
+            }
+        };
         assert!(status.success());
         let args = fs::read_to_string(args_output).expect("captured arguments");
         assert_eq!(

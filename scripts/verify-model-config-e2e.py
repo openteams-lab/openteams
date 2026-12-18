@@ -26,7 +26,9 @@ import uuid
 
 
 REPO = Path(__file__).resolve().parent.parent
+CODEX_NPM_PACKAGE = "@openai/codex@0.177.4"
 CASES = {
+    "codex-astra-6-3": ("CODEX", "gpt-6.3-astra", "low"),
     "codex-astra": ("CODEX", "gpt-6.2-astra", "low"),
     "codex-sol": ("CODEX", "gpt-6.2-sol", "low"),
     "codex-terra": ("CODEX", "gpt-6.1-terra", "low"),
@@ -158,7 +160,7 @@ class Acceptance:
     def baseline(self):
         catalogs = {}
         commands = {
-            "CODEX": ["npx", "-y", "@openai/codex@0.167.0", "app-server"],
+            "CODEX": ["npx", "-y", CODEX_NPM_PACKAGE, "app-server"],
             "CLAUDE_CODE": ["npx", "-y", "@anthropic-ai/claude-code@2.1.321",
                 "--print", "--verbose", "--input-format", "stream-json", "--output-format",
                 "stream-json", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
@@ -342,7 +344,7 @@ class Acceptance:
         marker = self.root / "fail-discovery"
         shim.write_text("import os, sys\nfrom pathlib import Path\n"
             + f"if Path({str(marker)!r}).exists(): sys.exit(7)\n"
-            + "os.execvp('npx', ['npx', '-y', '@openai/codex@0.167.0', *sys.argv[1:]])\n")
+            + f"os.execvp('npx', ['npx', '-y', {CODEX_NPM_PACKAGE!r}, *sys.argv[1:]])\n")
         runner = next(r for r in self.api("/agents/runtime")["runners"] if r["runner_type"] == "CODEX")
         previous = runner["executor_options"]
         query = urllib.parse.urlencode({"workspace_path": str(self.workspace)})
