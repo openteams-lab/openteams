@@ -546,6 +546,8 @@ const providerKeyFromCliConfig = (
       return p.google?.api_key ?? null;
     case 'openrouter':
       return p.openrouter?.api_key ?? null;
+    case 'trustedrouter':
+      return p.trustedrouter?.api_key ?? null;
     case 'minimax':
       return p.minimax?.api_key ?? null;
     default:

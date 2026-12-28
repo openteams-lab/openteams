@@ -220,6 +220,87 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn trustedrouter_validation_request_uses_key_endpoint() {
+        let req = ValidateProviderRequest {
+            api_key: Some("secret-key".into()),
+            endpoint: None,
+        };
+
+        let spec = build_validation_request("trustedrouter", &req, "secret-key")
+            .await
+            .expect("expected validation request");
+
+        assert_eq!(spec.method, http::Method::GET);
+        assert_eq!(spec.url.as_str(), "https://api.trustedrouter.com/v1/key");
+        assert_eq!(
+            spec.auth_header,
+            Some(("Authorization", "Bearer secret-key".to_string()))
+        );
+    }
+
+    #[tokio::test]
+    async fn trustedrouter_models_request_leaves_the_saved_key_out() {
+        let mut config = CliConfig::default_config();
+        for api_key in [None, Some("secret-key".to_string())] {
+            config.provider.trustedrouter =
+                Some(services::services::cli_config::ProviderCredentials {
+                    api_key,
+                    endpoint: None,
+                });
+
+            let spec = build_provider_models_request("trustedrouter", &config)
+                .await
+                .expect("expected models request");
+
+            assert_eq!(
+                spec.url.as_str(),
+                "https://api.trustedrouter.com/v1/models?output_modalities=text&view=compact"
+            );
+            assert!(spec.auth_header.is_none());
+            assert!(spec.extra_headers.is_empty());
+        }
+    }
+
+    #[test]
+    fn trustedrouter_key_is_masked_kept_and_synced_like_the_other_providers() {
+        let mut saved = CliConfig::default_config();
+        saved.provider.trustedrouter = Some(services::services::cli_config::ProviderCredentials {
+            api_key: Some("sk-tr-v1-secret-key".into()),
+            endpoint: None,
+        });
+
+        let mut edited = mask_api_keys(saved.clone());
+        let masked = edited.provider.trustedrouter.as_ref().unwrap();
+        assert_eq!(masked.api_key.as_deref(), Some("sk-tr-***-key"));
+
+        merge_masked_keys(&mut edited, &saved);
+        assert_eq!(
+            saved_provider_api_key(&edited, "trustedrouter").as_deref(),
+            Some("sk-tr-v1-secret-key")
+        );
+
+        let mut cli_config = OpenTeamsCliConfig::default();
+        sync_requested_provider_to_cli_config(&mut cli_config, &edited, None);
+        let providers = cli_config.provider.expect("synced providers");
+        let options = providers["trustedrouter"].options.as_ref().unwrap();
+        assert_eq!(options.api_key.as_deref(), Some("sk-tr-v1-secret-key"));
+        assert!(options.base_url.is_none());
+        assert_eq!(providers.len(), 1);
+    }
+
+    #[test]
+    fn config_saved_before_trustedrouter_still_loads() {
+        let mut value = serde_json::to_value(CliConfig::default_config()).unwrap();
+        value["provider"]
+            .as_object_mut()
+            .unwrap()
+            .remove("trustedrouter");
+
+        let config: CliConfig = serde_json::from_value(value).expect("old config loads");
+        assert!(config.provider.trustedrouter.is_none());
+    }
+
+    #[tokio::test]
     async fn minimax_validation_request_uses_messages_endpoint() {
         let req = ValidateProviderRequest {
             api_key: Some("secret-key".into()),

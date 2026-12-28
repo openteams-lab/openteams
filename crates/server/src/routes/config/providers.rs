@@ -56,6 +56,17 @@ async fn list_cli_providers(
                 .unwrap_or(false),
         },
         ProviderInfo {
+            id: "trustedrouter".into(),
+            name: "TrustedRouter".into(),
+            configured: config
+                .provider
+                .trustedrouter
+                .as_ref()
+                .and_then(|p| p.api_key.as_ref())
+                .map(|k| !k.is_empty())
+                .unwrap_or(false),
+        },
+        ProviderInfo {
             id: "minimax".into(),
             name: "MiniMax".into(),
             configured: config

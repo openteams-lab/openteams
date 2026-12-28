@@ -41,6 +41,7 @@ const DEFAULT_ANTHROPIC_ENDPOINT: &str = "https://api.anthropic.com/";
 const DEFAULT_OPENAI_ENDPOINT: &str = "https://api.openai.com/v1/";
 const DEFAULT_GOOGLE_ENDPOINT: &str = "https://generativelanguage.googleapis.com/";
 const DEFAULT_OPENROUTER_ENDPOINT: &str = "https://openrouter.ai/api/v1/";
+const DEFAULT_TRUSTEDROUTER_ENDPOINT: &str = "https://api.trustedrouter.com/v1/";
 const DEFAULT_MINIMAX_ENDPOINT: &str = "https://api.minimaxi.com/anthropic/v1/";
 const DEFAULT_OLLAMA_ENDPOINT: &str = "http://localhost:11434/";
 const DEFAULT_CUSTOM_PROVIDER_NPM: &str = "@ai-sdk/openai-compatible";
@@ -78,6 +79,7 @@ fn saved_provider_api_key(config: &CliConfig, provider: &str) -> Option<String> 
         "openai" => config.provider.openai.as_ref()?.api_key.clone(),
         "google" => config.provider.google.as_ref()?.api_key.clone(),
         "openrouter" => config.provider.openrouter.as_ref()?.api_key.clone(),
+        "trustedrouter" => config.provider.trustedrouter.as_ref()?.api_key.clone(),
         "minimax" => config.provider.minimax.as_ref()?.api_key.clone(),
         "custom" => config.provider.custom.as_ref()?.api_key.clone(),
         other => config
@@ -95,6 +97,7 @@ fn saved_provider_endpoint(config: &CliConfig, provider: &str) -> Option<String>
         "openai" => config.provider.openai.as_ref()?.endpoint.clone(),
         "google" => config.provider.google.as_ref()?.endpoint.clone(),
         "openrouter" => config.provider.openrouter.as_ref()?.endpoint.clone(),
+        "trustedrouter" => config.provider.trustedrouter.as_ref()?.endpoint.clone(),
         "minimax" => config.provider.minimax.as_ref()?.endpoint.clone(),
         "ollama" => config.provider.ollama.as_ref()?.endpoint.clone(),
         "custom" => config.provider.custom.as_ref()?.endpoint.clone(),
@@ -119,6 +122,7 @@ fn configured_or_default_endpoint(config: &CliConfig, provider: &str) -> Option<
         "openai" => Some(DEFAULT_OPENAI_ENDPOINT.to_string()),
         "google" => Some(DEFAULT_GOOGLE_ENDPOINT.to_string()),
         "openrouter" => Some(DEFAULT_OPENROUTER_ENDPOINT.to_string()),
+        "trustedrouter" => Some(DEFAULT_TRUSTEDROUTER_ENDPOINT.to_string()),
         "minimax" => Some(DEFAULT_MINIMAX_ENDPOINT.to_string()),
         "ollama" => Some(DEFAULT_OLLAMA_ENDPOINT.to_string()),
         _ => None,
@@ -161,6 +165,12 @@ async fn build_provider_models_request(
             }
             let url = join_validation_url(validate_provider_endpoint(&endpoint)?, "models")?;
             validation_request_spec(url, Some(("Authorization", format!("Bearer {api_key}")))).await
+        }
+        "trustedrouter" => {
+            // The model list is public, so the saved key is not sent with it.
+            let mut url = join_validation_url(validate_provider_endpoint(&endpoint)?, "models")?;
+            url.set_query(Some("output_modalities=text&view=compact"));
+            validation_request_spec(url, None).await
         }
         "ollama" => {
             let url = join_validation_url(validate_ollama_endpoint(&endpoint)?, "api/tags")?;
@@ -862,6 +872,19 @@ async fn build_validation_request(
             )?;
             validation_request_spec(url, Some(("Authorization", format!("Bearer {api_key}")))).await
         }
+        "trustedrouter" => {
+            // `models` answers without a key, so only `key` can prove one.
+            let url = join_validation_url(
+                validate_provider_endpoint(
+                    req.endpoint
+                        .as_deref()
+                        .filter(|endpoint| !endpoint.is_empty())
+                        .unwrap_or(DEFAULT_TRUSTEDROUTER_ENDPOINT),
+                )?,
+                "key",
+            )?;
+            validation_request_spec(url, Some(("Authorization", format!("Bearer {api_key}")))).await
+        }
         "minimax" => {
             let url = join_validation_url(
                 validate_provider_endpoint(
@@ -942,7 +965,7 @@ async fn validate_provider(
     // Providers that require an API key
     let requires_api_key = matches!(
         provider.as_str(),
-        "anthropic" | "openai" | "google" | "openrouter" | "minimax"
+        "anthropic" | "openai" | "google" | "openrouter" | "trustedrouter" | "minimax"
     );
     if requires_api_key && api_key.is_empty() {
         return validation_result(false, "API key is required");
@@ -1190,6 +1213,9 @@ fn mask_api_keys(mut config: CliConfig) -> CliConfig {
     if let Some(p) = config.provider.openrouter.as_mut() {
         mask_provider_key(&mut p.api_key);
     }
+    if let Some(p) = config.provider.trustedrouter.as_mut() {
+        mask_provider_key(&mut p.api_key);
+    }
     if let Some(p) = config.provider.minimax.as_mut() {
         mask_provider_key(&mut p.api_key);
     }
@@ -1235,6 +1261,12 @@ fn merge_masked_keys(new_config: &mut CliConfig, old_config: &CliConfig) {
     if let (Some(np), Some(op)) = (
         new_config.provider.openrouter.as_mut(),
         old_config.provider.openrouter.as_ref(),
+    ) {
+        keep_old_if_masked(&mut np.api_key, &op.api_key);
+    }
+    if let (Some(np), Some(op)) = (
+        new_config.provider.trustedrouter.as_mut(),
+        old_config.provider.trustedrouter.as_ref(),
     ) {
         keep_old_if_masked(&mut np.api_key, &op.api_key);
     }

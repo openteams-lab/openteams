@@ -19,12 +19,13 @@ pub struct CliConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ProviderConfig {
-    /// Default provider name: anthropic, openai, google, openrouter, minimax, ollama, custom
+    /// Default provider name: anthropic, openai, google, openrouter, trustedrouter, minimax, ollama, custom
     pub default: String,
     pub anthropic: Option<ProviderCredentials>,
     pub openai: Option<ProviderCredentials>,
     pub google: Option<ProviderCredentials>,
     pub openrouter: Option<ProviderCredentials>,
+    pub trustedrouter: Option<ProviderCredentials>,
     pub minimax: Option<ProviderCredentials>,
     pub ollama: Option<OllamaConfig>,
     pub custom: Option<CustomProviderConfig>,
@@ -131,6 +132,7 @@ impl CliConfig {
                 openai: None,
                 google: None,
                 openrouter: None,
+                trustedrouter: None,
                 minimax: None,
                 ollama: None,
                 custom: None,
