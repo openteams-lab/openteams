@@ -519,6 +519,11 @@ fn sync_requested_provider_to_cli_config(
     );
     sync_builtin_provider_to_cli_config(
         cli_providers,
+        "trustedrouter",
+        build_builtin_provider_config(app_config.provider.trustedrouter.as_ref()),
+    );
+    sync_builtin_provider_to_cli_config(
+        cli_providers,
         "minimax",
         build_builtin_provider_config(app_config.provider.minimax.as_ref()),
     );

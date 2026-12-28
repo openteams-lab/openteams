@@ -7,6 +7,7 @@ export const BUILT_IN_PROVIDER_IDS = [
   'openai',
   'google',
   'openrouter',
+  'trustedrouter',
   'minimax',
   'ollama',
 ] as const;
@@ -65,6 +66,7 @@ export interface ProviderConfig {
   openai: ProviderCredentials | null;
   google: ProviderCredentials | null;
   openrouter: ProviderCredentials | null;
+  trustedrouter: ProviderCredentials | null;
   minimax: ProviderCredentials | null;
   ollama: OllamaConfig | null;
   custom: CustomProviderConfig | null;

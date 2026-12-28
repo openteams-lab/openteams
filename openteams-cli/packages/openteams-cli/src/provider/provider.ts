@@ -404,6 +404,18 @@ export namespace Provider {
         },
       }
     },
+    trustedrouter: async () => {
+      const config = await Config.get()
+      return {
+        // A key saved in OpenTeams' settings arrives in the config file, which is applied after this step.
+        autoload: Boolean(config.provider?.["trustedrouter"]),
+        options: {
+          headers: {
+            "X-Title": "openteams-cli",
+          },
+        },
+      }
+    },
     vercel: async () => {
       return {
         autoload: false,

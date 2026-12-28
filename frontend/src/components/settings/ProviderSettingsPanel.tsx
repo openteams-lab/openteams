@@ -47,6 +47,9 @@ type ProviderBrandIcon = Pick<SimpleIcon, 'path' | 'title'>;
 const openRouterIconPath =
   'M16.804 1.957l7.22 4.105v.087L16.73 10.21l.017-2.117-.821-.03c-1.059-.028-1.611.002-2.268.11-1.064.175-2.038.577-3.147 1.352L8.345 11.03c-.284.195-.495.336-.68.455l-.515.322-.397.234.385.23.53.338c.476.314 1.17.796 2.701 1.866 1.11.775 2.083 1.177 3.147 1.352l.3.045c.694.091 1.375.094 2.825.033l.022-2.159 7.22 4.105v.087L16.589 22l.014-1.862-.635.022c-1.386.042-2.137.002-3.138-.162-1.694-.28-3.26-.926-4.881-2.059l-2.158-1.5a21.997 21.997 0 00-.755-.498l-.467-.28a55.927 55.927 0 00-.76-.43C2.908 14.73.563 14.116 0 14.116V9.888l.14.004c.564-.007 2.91-.622 3.809-1.124l1.016-.58.438-.274c.428-.28 1.072-.726 2.686-1.853 1.621-1.133 3.186-1.78 4.881-2.059 1.152-.19 1.974-.213 3.814-.138l.02-1.907z';
 
+const trustedRouterIconPath =
+  'M1.4 6.5H6.5a1 1 0 0 1 0 2H1.4a1 1 0 0 1 0-2zM7.207 6.793L11.707 11.293a1 1 0 0 1-1.414 1.414L5.793 8.207a1 1 0 0 1 1.414-1.414zM1.4 15.5H4a1 1 0 0 1 0 2H1.4a1 1 0 0 1 0-2zM3.293 15.793L7.793 11.293a1 1 0 0 1 1.414 1.414L4.707 17.207a1 1 0 0 1-1.414-1.414zM1.4 11H15.5a1 1 0 0 1 0 2H1.4a1 1 0 0 1 0-2zM13.6 12a1.9 1.9 0 0 1 3.8 0 1.9 1.9 0 0 1-3.8 0zM17.4 11H22.6a1 1 0 0 1 0 2H17.4a1 1 0 0 1 0-2z';
+
 const miniMaxIconPath =
   'M16.278 2c1.156 0 2.093.927 2.093 2.07v12.501a.74.74 0 00.744.709.74.74 0 00.743-.709V9.099a2.06 2.06 0 012.071-2.049A2.06 2.06 0 0124 9.1v6.561a.649.649 0 01-.652.645.649.649 0 01-.653-.645V9.1a.762.762 0 00-.766-.758.762.762 0 00-.766.758v7.472a2.037 2.037 0 01-2.048 2.026 2.037 2.037 0 01-2.048-2.026v-12.5a.785.785 0 00-.788-.753.785.785 0 00-.789.752l-.001 15.904A2.037 2.037 0 0113.441 22a2.037 2.037 0 01-2.048-2.026V18.04c0-.356.292-.645.652-.645.36 0 .652.289.652.645v1.934c0 .263.142.506.372.638.23.131.514.131.744 0a.734.734 0 00.372-.638V4.07c0-1.143.937-2.07 2.093-2.07zm-5.674 0c1.156 0 2.093.927 2.093 2.07v11.523a.648.648 0 01-.652.645.648.648 0 01-.652-.645V4.07a.785.785 0 00-.789-.78.785.785 0 00-.789.78v14.013a2.06 2.06 0 01-2.07 2.048 2.06 2.06 0 01-2.071-2.048V9.1a.762.762 0 00-.766-.758.762.762 0 00-.766.758v3.8a2.06 2.06 0 01-2.071 2.049A2.06 2.06 0 010 12.9v-1.378c0-.357.292-.646.652-.646.36 0 .653.29.653.646V12.9c0 .418.343.757.766.757s.766-.339.766-.757V9.099a2.06 2.06 0 012.07-2.048 2.06 2.06 0 012.071 2.048v8.984c0 .419.343.758.767.758.423 0 .766-.339.766-.758V4.07c0-1.143.937-2.07 2.093-2.07z';
 
@@ -58,6 +61,7 @@ const providerBrandIcons: Partial<Record<BuiltInProviderId, ProviderBrandIcon>> 
     ollama: siOllama,
     openai: siOpenai,
     openrouter: { path: openRouterIconPath, title: 'OpenRouter' },
+    trustedrouter: { path: trustedRouterIconPath, title: 'TrustedRouter' },
   };
 
 const DEFAULT_PROVIDER_OPTIONS: ProviderInfo[] = [
@@ -65,6 +69,7 @@ const DEFAULT_PROVIDER_OPTIONS: ProviderInfo[] = [
   { id: 'openai', name: 'OpenAI', configured: false },
   { id: 'google', name: 'Google', configured: false },
   { id: 'openrouter', name: 'OpenRouter', configured: false },
+  { id: 'trustedrouter', name: 'TrustedRouter', configured: false },
   { id: 'minimax', name: 'MiniMax', configured: false },
   { id: 'ollama', name: 'Ollama', configured: false },
 ];
@@ -93,6 +98,9 @@ function sanitizeConfig(config: CliConfig): CliConfig {
   next.provider.openai = sanitizeCredentials(next.provider.openai);
   next.provider.google = sanitizeCredentials(next.provider.google);
   next.provider.openrouter = sanitizeCredentials(next.provider.openrouter);
+  next.provider.trustedrouter = sanitizeCredentials(
+    next.provider.trustedrouter,
+  );
   next.provider.minimax = sanitizeCredentials(next.provider.minimax);
   if (next.provider.ollama && !trimToNull(next.provider.ollama.endpoint)) {
     next.provider.ollama = null;

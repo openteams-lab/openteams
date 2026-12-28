@@ -1813,6 +1813,35 @@ test("custom model inherits api.url from models.dev provider", async () => {
   })
 })
 
+test("trustedrouter requests carry the app title", async () => {
+  await using tmp = await tmpdir({
+    init: async (dir) => {
+      await Bun.write(
+        path.join(dir, "openteams-cli.json"),
+        JSON.stringify({
+          $schema: "https://opencode.ai/config.json",
+          provider: {
+            trustedrouter: {
+              npm: "@ai-sdk/openai-compatible",
+              api: "https://api.trustedrouter.com/v1",
+              options: { apiKey: "test-api-key" },
+              models: { "anthropic/claude-sonnet-5": {} },
+            },
+          },
+        }),
+      )
+    },
+  })
+  await Instance.provide({
+    directory: tmp.path,
+    fn: async () => {
+      const provider = (await Provider.list())[ProviderID.make("trustedrouter")]
+      expect(provider.options.headers).toEqual({ "X-Title": "openteams-cli" })
+      expect(provider.models["anthropic/claude-sonnet-5"].api.url).toBe("https://api.trustedrouter.com/v1")
+    },
+  })
+})
+
 test("model variants are generated for reasoning models", async () => {
   await using tmp = await tmpdir({
     init: async (dir) => {

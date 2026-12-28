@@ -26,6 +26,7 @@ use crate::{
 
 const CLI_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(8);
 const PROVIDER_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(10);
+const TRUSTEDROUTER_BASE_URL: &str = "https://api.trustedrouter.com/v1";
 
 /// Model identifiers and capabilities reported by the selected runner/account.
 /// `None` means the runner did not report reasoning support; an empty list means
@@ -717,6 +718,7 @@ fn provider_kind_from_hint(hint: Option<&str>) -> Option<ProviderKind> {
         Some(ProviderKind::Ollama)
     } else if hint.contains("openai")
         || hint.contains("openrouter")
+        || hint.contains("trustedrouter")
         || hint.contains("moonshot")
         || hint.contains("kimi")
         || hint.contains("dashscope")
@@ -751,6 +753,13 @@ fn provider_endpoints_from_env(
                     "https://openrouter.ai/api/v1",
                     &["OPENROUTER_API_KEY"],
                     &["OPENROUTER_BASE_URL"],
+                );
+                push_openai_compatible_env_endpoint(
+                    env,
+                    &mut endpoints,
+                    TRUSTEDROUTER_BASE_URL,
+                    &["TRUSTEDROUTER_API_KEY"],
+                    &["TRUSTEDROUTER_BASE_URL"],
                 );
                 push_openai_compatible_env_endpoint(
                     env,
@@ -831,6 +840,8 @@ fn default_provider_base_url(kind: ProviderKind, hint: Option<&str>) -> Option<S
             let hint = hint?.trim().to_ascii_lowercase();
             if hint.contains("openrouter") {
                 Some("https://openrouter.ai/api/v1".to_string())
+            } else if hint.contains("trustedrouter") {
+                Some(TRUSTEDROUTER_BASE_URL.to_string())
             } else if hint.contains("dashscope") || hint.contains("qwen") {
                 Some("https://dashscope.aliyuncs.com/compatible-mode/v1".to_string())
             } else if hint.contains("moonshot") || hint.contains("kimi") {
@@ -947,7 +958,10 @@ async fn discover_from_provider_endpoint(
             }
         }
         ProviderKind::OpenAiCompatible => {
-            if let Some(api_key) = &endpoint.api_key {
+            // TrustedRouter's model list is public, so the key is not sent.
+            if let Some(api_key) = &endpoint.api_key
+                && !is_trustedrouter_endpoint(&endpoint.base_url)
+            {
                 request = request.header("Authorization", format!("Bearer {api_key}"));
             }
         }
@@ -998,6 +1012,9 @@ fn provider_models_url(endpoint: &ProviderEndpoint) -> Option<String> {
                 Some(format!("{base}/v1beta/models"))
             }
         }
+        ProviderKind::OpenAiCompatible if is_trustedrouter_endpoint(&base) => Some(format!(
+            "{TRUSTEDROUTER_BASE_URL}/models?output_modalities=text&view=compact"
+        )),
         ProviderKind::OpenAiCompatible => {
             if base.ends_with("/catalog/models") {
                 return Some(base);
@@ -1012,6 +1029,10 @@ fn provider_models_url(endpoint: &ProviderEndpoint) -> Option<String> {
             }
         }
     }
+}
+
+fn is_trustedrouter_endpoint(raw: &str) -> bool {
+    Url::parse(raw).is_ok_and(|url| url.host_str() == Some("api.trustedrouter.com"))
 }
 
 fn is_local_or_private_endpoint(raw: &str) -> bool {
@@ -1209,6 +1230,28 @@ mod tests {
             provider_models_url(&endpoint).as_deref(),
             Some("http://127.0.0.1:1234/v1/models")
         );
+    }
+
+    #[test]
+    fn trustedrouter_provider_uses_the_public_text_model_list() {
+        let value = json!({"providers": {"trustedrouter": {"api_key": "sk-tr-test"}}});
+
+        let endpoints = collect_provider_endpoints_from_json(&value);
+        let endpoint = endpoints
+            .iter()
+            .find(|endpoint| endpoint.base_url == TRUSTEDROUTER_BASE_URL)
+            .expect("TrustedRouter endpoint");
+
+        assert_eq!(endpoint.kind, ProviderKind::OpenAiCompatible);
+        assert_eq!(
+            provider_models_url(endpoint).as_deref(),
+            Some("https://api.trustedrouter.com/v1/models?output_modalities=text&view=compact")
+        );
+        assert!(is_trustedrouter_endpoint(&endpoint.base_url));
+        assert!(!is_trustedrouter_endpoint(
+            "https://api.trustedrouter.com.example/v1"
+        ));
+        assert!(!is_trustedrouter_endpoint("https://openrouter.ai/api/v1"));
     }
 
     #[test]

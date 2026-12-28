@@ -344,6 +344,7 @@ const cli: CliConfig = {
     openai: null,
     google: null,
     openrouter: null,
+    trustedrouter: { api_key: 'sk-tr-***wxyz', endpoint: null },
     minimax: null,
     ollama: null,
     custom: null,
@@ -356,6 +357,15 @@ eq('provider id', prov.id, 'anthropic');
 eq('provider keyMask passes through pre-masked', prov.keyMask, 'sk-ant***wxyz');
 eq('provider active follows configured', prov.active, true);
 eq('provider lastUsed mock fallback', prov.lastUsed, 'Unknown');
+
+eq(
+  'TrustedRouter reads its own key slot',
+  mapProvider(
+    { id: 'trustedrouter', name: 'TrustedRouter', configured: true },
+    cli,
+  ).keyMask,
+  'sk-tr-***wxyz',
+);
 
 const provNoCli = mapProvider(info, null);
 eq(
